@@ -1,21 +1,20 @@
 #!/bin/bash
 
-# Colors for terminal output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
 BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+NC='\033[0m'
+
+VERSION="0.0.1"
 
 title_box () {
   title="$1"
   width=$(tput cols)
-  inner_width=$((width - 2))  # چون دو تا │ داریم
-  # طول واقعی عنوان (با در نظر گرفتن نویسه‌های چندبایتی)
+  inner_width=$((width - 2))
   title_len=$(echo -n "$title" | wc -m)
 
-  # اگر ایموجی یا فارسی باشه ممکنه دوبار عرض بخوان، پس بهتره تخمینی کم کنیم:
-  title_width_guess=$((title_len + 2))  # فرضاً دو کاراکتر اضافی برای امنیت
+  title_width_guess=$((title_len + 2))
 
   left_pad=$(((inner_width - title_width_guess) / 2))
   right_pad=$((inner_width - title_width_guess - left_pad + 1))
@@ -28,21 +27,19 @@ title_box () {
 }
 
 footer_box () {
-  title="$1"
+  title="©️  Allrights reserved by github.com/sirpasha | 2025 | $VERSION"
   width=$(tput cols)
-  inner_width=$((width - 2))  # چون دو تا │ داریم
-  # طول واقعی عنوان (با در نظر گرفتن نویسه‌های چندبایتی)
+  inner_width=$((width - 2))
   title_len=$(echo -n "$title" | wc -m)
 
-  # اگر ایموجی یا فارسی باشه ممکنه دوبار عرض بخوان، پس بهتره تخمینی کم کنیم:
-  title_width_guess=$((title_len + 2))  # فرضاً دو کاراکتر اضافی برای امنیت
+  title_width_guess=$((title_len + 2))
 
   left_pad=$(((inner_width - title_width_guess) / 2))
   right_pad=$((inner_width - title_width_guess - left_pad + 3))
 
   top_line=$(printf '─%.0s' $(seq 1 $inner_width))
 
-  echo -e "${YELLOW}┌$top_line┐"
+  echo -e "${BLUE}┌$top_line┐"
   printf '│%*s%s%*s│\n' "$left_pad" '' "$title" "$right_pad" ''
   echo -e "└$top_line┘${NC}"
 }
@@ -57,7 +54,7 @@ main_menu () {
     echo -e "${YELLOW} [3] → ${NC}  🚇 Reverse Tunnels${NC}"
     echo -e "${YELLOW} [4] → ${NC}  📅 Panels${NC}"
     echo -e "${YELLOW} [5] → ${NC}  🧱 Firewall & Security [Coming soon!]${NC}"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Exit${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -118,7 +115,7 @@ menu_x_ui_alireza () {
     echo -e "${YELLOW} [1] → ${NC} Install"
     echo -e "${YELLOW} [2] → ${NC} View Settings"
     echo -e "${YELLOW} [3] → ${NC} Uninstall"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -154,7 +151,7 @@ menu_3x_ui () {
     echo -e "${YELLOW} [1] → ${NC} Install"
     echo -e "${YELLOW} [2] → ${NC} View Settings"
     echo -e "${YELLOW} [3] → ${NC} Uninstall"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -235,7 +232,7 @@ menu_marzban () {
     echo -e "${YELLOW} [7] → ${NC} Marzban Status"
     echo -e "${YELLOW} [8] → ${NC} Marzban Restart"
     echo -e "${YELLOW} [9] → ${NC} Uninstall"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -300,7 +297,7 @@ panels_menu () {
     echo -e "${YELLOW} [3] → ${NC} Marzban"
     echo -e "${YELLOW} [4] → ${NC} Marzneshin [Coming Soon!]"
     echo -e "${YELLOW} [5] → ${NC} S-UI"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -358,7 +355,7 @@ system_settings () {
     echo -e "${YELLOW} [7] → ${NC} Certificate Management"
     echo -e "${YELLOW} [8] → ${NC} Network Information"
     echo -e "${YELLOW} [9] → ${NC} Install Softwares"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -422,19 +419,15 @@ uninstall_software() {
     
     echo -e "${YELLOW}Removing $pkg completely...${NC}"
     
-    # توقف سرویس‌های مرتبط
     sudo systemctl stop "$pkg" 2>/dev/null
     sudo systemctl disable "$pkg" 2>/dev/null
     
-    # حذف با APT
     sudo apt-get purge --auto-remove "$pkg" -y
     sudo apt-get autoremove -y
     sudo apt-get clean
     
-    # ریست کش هش
     hash -r
     
-    # حذف فایل‌های باقیمانده
     sudo rm -rf \
         "/etc/$pkg" \
         "/var/lib/$pkg" \
@@ -449,10 +442,8 @@ uninstall_software() {
 check_installed() {
     local pkg="$1"
     
-    # ریست کش هش پوسته
     hash -r 2>/dev/null
     
-    # بررسی دو مرحله‌ای
     if command -v "$pkg" >/dev/null 2>&1 || \
        dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "ok installed"; then
         return 0
@@ -471,7 +462,7 @@ show_progress() {
         sleep 0.1
         ((idx++))
     done
-    printf ' \r'  # پاک کردن خط پس از اتمام
+    printf ' \r'
 }
 
 install_software () {
@@ -486,7 +477,7 @@ install_software () {
     echo -e "${YELLOW} [6] → ${NC} UFW"
     echo -e "${YELLOW} [7] → ${NC} jq"
     echo -e "${YELLOW} [8] → ${NC} netplan"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -695,7 +686,7 @@ tunnels_menu () {
     echo -e "${YELLOW} [1] → ${NC} 6TO4 using rc.local [Coming Soon!]"
     echo -e "${YELLOW} [2] → ${NC} Chisel SIT + Netplan [Coming Soon!]"
     echo -e "${YELLOW} [3] → ${NC} ipvsadm [Coming Soon!]"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -732,7 +723,7 @@ reverse_tunnels_menu () {
     echo -e "${YELLOW} [1] → ${NC} Backhaul Freemium"
     echo -e "${YELLOW} [2] → ${NC} RTT Radkesvat [Armanibash] [Coming Soon!]"
     echo -e "${YELLOW} [3] → ${NC} Rathole [Coming Soon!]"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -768,7 +759,7 @@ backhaul_menu () {
     echo -e "${YELLOW} [1] → ${NC} Install/Update Backhaul Free Script"
     echo -e "${YELLOW} [2] → ${NC} Available Configs & Services"
     echo -e "${YELLOW} [3] → ${NC} Create New Config/Service"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -853,10 +844,8 @@ fix_hosts_entry() {
   current_hostname=$(hostname)
   hosts_file="/etc/hosts"
 
-  # بکاپ از فایل اصلی
   sudo cp "$hosts_file" "${hosts_file}.bak"
 
-  # چک وجود 127.0.1.1
   if grep -q "^127\.0\.1\.1" "$hosts_file"; then
     echo "Hosts file is already fixed."
     sudo sed -i "s/^127\.0\.1\.1.*/127.0.1.1   $current_hostname/" "$hosts_file"
@@ -959,7 +948,7 @@ shopt -u nullglob
 
 if [[ ${#files[@]} -eq 0 ]]; then
   echo -e "${RED}❌ No Backhaul configs found. Create a new Config/Service first.${NC}"
-  footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+  footer_box
   read -p $'\nPress Enter to go back...' dummy
   return
 fi
@@ -988,7 +977,7 @@ fi
     echo -e "${YELLOW}[$i] → ${NC}$config_name [${BLUE}$display_type${NC}] ($indicator)"
     options+=("$config_name")
     ((i++))
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
   done
   echo -e "${RED}\n[0] →  Go Back${NC}"
   read -p $'\n📦 Choose a config by number: ' choice
@@ -1051,17 +1040,17 @@ if [[ -z "$service_name" ]]; then
   exit 1
 fi
 
-# وضعیت سرویس
+
 status=$(systemctl is-active "$service_name")
 enabled=$(systemctl is-enabled "$service_name")
 
-# عنوان سرویس از فایل systemd
+
 unit_file=$(systemctl status "$service_name" | grep 'Loaded:' | sed -n 's/.*(\(.*\));.*/\1/p')
 
-# لاگ‌ها
+
 logs=$(journalctl -u "$service_name" -n 3 --no-pager)
 
-# خروجی نهایی
+
 echo -e "${YELLOW}🛠️  Service:${NC} $service_name"
 echo -e "${YELLOW}🔌 Enabled:${NC} $enabled"
 echo -e "${YELLOW}📊 Status:${NC} $status"
@@ -1075,7 +1064,7 @@ create_backhaul_service () {
     title_box "➕ Create new Backhaul Service"
     echo -e "${YELLOW} [1] → ${NC} Server (Usually Iran)"
     echo -e "${YELLOW} [2] → ${NC} Client"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -1110,7 +1099,7 @@ server_transport_menu () {
     echo -e "${YELLOW} [5] → ${NC} Websocket Multiplexing (WSMUX)"
     echo -e "${YELLOW} [6] → ${NC} Secure Websocket Multiplexing (WSSMUX)"
     echo -e "${YELLOW} [7] → ${NC} UDP"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -1359,7 +1348,6 @@ create_backhaul_server () {
 
   read -p "✅ Confirm and continue? (Press Enter to confirm, Ctrl+C to cancel): " confirm
 
-  # اگر ورودی خالی باشد، تایید شده است
   if [[ -z "$confirm" ]]; then
     clear
     config_path="/etc/backhaul/$config.toml"
@@ -1561,7 +1549,6 @@ create_backhaul_client () {
 
   read -p "✅ Confirm and continue? (Press Enter to confirm, Ctrl+C to cancel): " confirm
 
-  # اگر ورودی خالی باشد، تایید شده است
   if [[ -z "$confirm" ]]; then
     clear
     config_path="/etc/backhaul/$config.toml"
@@ -1630,7 +1617,7 @@ client_transport_menu () {
     echo -e "${YELLOW} [5] → ${NC} Websocket Multiplexing (WSMUX)"
     echo -e "${YELLOW} [6] → ${NC} Secure Websocket Multiplexing (WSSMUX)"
     echo -e "${YELLOW} [7] → ${NC} UDP"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -1688,7 +1675,7 @@ while true; do
     echo -e "${YELLOW} [2] → ${NC} Google"
     echo -e "${YELLOW} [3] → ${NC} Cloudflare"
     echo -e "${YELLOW} [4] → ${NC} Shecan"
-    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
+    footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
