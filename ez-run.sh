@@ -57,7 +57,7 @@ main_menu () {
     echo -e "${YELLOW} [3] → ${NC}  🚇 Reverse Tunnels${NC}"
     echo -e "${YELLOW} [4] → ${NC}  📅 Panels${NC}"
     echo -e "${YELLOW} [5] → ${NC}  🧱 Firewall & Security [Coming soon!]${NC}"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Exit${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -84,7 +84,7 @@ main_menu () {
         ;;
       0)
         clear
-        echo "Goodbye!"
+        echo -e "${YELLOW}Goodbye!${NC}"
         break
         ;;
       *)
@@ -118,7 +118,7 @@ menu_x_ui_alireza () {
     echo -e "${YELLOW} [1] → ${NC} Install"
     echo -e "${YELLOW} [2] → ${NC} View Settings"
     echo -e "${YELLOW} [3] → ${NC} Uninstall"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -154,7 +154,7 @@ menu_3x_ui () {
     echo -e "${YELLOW} [1] → ${NC} Install"
     echo -e "${YELLOW} [2] → ${NC} View Settings"
     echo -e "${YELLOW} [3] → ${NC} Uninstall"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -235,7 +235,7 @@ menu_marzban () {
     echo -e "${YELLOW} [7] → ${NC} Marzban Status"
     echo -e "${YELLOW} [8] → ${NC} Marzban Restart"
     echo -e "${YELLOW} [9] → ${NC} Uninstall"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -300,7 +300,7 @@ panels_menu () {
     echo -e "${YELLOW} [3] → ${NC} Marzban"
     echo -e "${YELLOW} [4] → ${NC} Marzneshin [Coming Soon!]"
     echo -e "${YELLOW} [5] → ${NC} S-UI"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -358,7 +358,7 @@ system_settings () {
     echo -e "${YELLOW} [7] → ${NC} Certificate Management"
     echo -e "${YELLOW} [8] → ${NC} Network Information"
     echo -e "${YELLOW} [9] → ${NC} Install Softwares"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -486,7 +486,7 @@ install_software () {
     echo -e "${YELLOW} [6] → ${NC} UFW"
     echo -e "${YELLOW} [7] → ${NC} jq"
     echo -e "${YELLOW} [8] → ${NC} netplan"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -695,7 +695,7 @@ tunnels_menu () {
     echo -e "${YELLOW} [1] → ${NC} 6TO4 using rc.local [Coming Soon!]"
     echo -e "${YELLOW} [2] → ${NC} Chisel SIT + Netplan [Coming Soon!]"
     echo -e "${YELLOW} [3] → ${NC} ipvsadm [Coming Soon!]"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -732,7 +732,7 @@ reverse_tunnels_menu () {
     echo -e "${YELLOW} [1] → ${NC} Backhaul Freemium"
     echo -e "${YELLOW} [2] → ${NC} RTT Radkesvat [Armanibash] [Coming Soon!]"
     echo -e "${YELLOW} [3] → ${NC} Rathole [Coming Soon!]"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
@@ -768,7 +768,7 @@ backhaul_menu () {
     echo -e "${YELLOW} [1] → ${NC} Install/Update Backhaul Free Script"
     echo -e "${YELLOW} [2] → ${NC} Available Configs & Services"
     echo -e "${YELLOW} [3] → ${NC} Create New Config/Service"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -959,7 +959,7 @@ shopt -u nullglob
 
 if [[ ${#files[@]} -eq 0 ]]; then
   echo -e "${RED}❌ No Backhaul configs found. Create a new Config/Service first.${NC}"
-  footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+  footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
   read -p $'\nPress Enter to go back...' dummy
   return
 fi
@@ -988,7 +988,7 @@ fi
     echo -e "${YELLOW}[$i] → ${NC}$config_name [${BLUE}$display_type${NC}] ($indicator)"
     options+=("$config_name")
     ((i++))
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
   done
   echo -e "${RED}\n[0] →  Go Back${NC}"
   read -p $'\n📦 Choose a config by number: ' choice
@@ -1075,7 +1075,7 @@ create_backhaul_service () {
     title_box "➕ Create new Backhaul Service"
     echo -e "${YELLOW} [1] → ${NC} Server (Usually Iran)"
     echo -e "${YELLOW} [2] → ${NC} Client"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -1110,7 +1110,7 @@ server_transport_menu () {
     echo -e "${YELLOW} [5] → ${NC} Websocket Multiplexing (WSMUX)"
     echo -e "${YELLOW} [6] → ${NC} Secure Websocket Multiplexing (WSSMUX)"
     echo -e "${YELLOW} [7] → ${NC} UDP"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -1630,7 +1630,7 @@ client_transport_menu () {
     echo -e "${YELLOW} [5] → ${NC} Websocket Multiplexing (WSMUX)"
     echo -e "${YELLOW} [6] → ${NC} Secure Websocket Multiplexing (WSSMUX)"
     echo -e "${YELLOW} [7] → ${NC} UDP"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -1688,7 +1688,7 @@ while true; do
     echo -e "${YELLOW} [2] → ${NC} Google"
     echo -e "${YELLOW} [3] → ${NC} Cloudflare"
     echo -e "${YELLOW} [4] → ${NC} Shecan"
-    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    footer_box "©️  Allrights reserved by github.com/sirpasha | 2025 | v0.1"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
