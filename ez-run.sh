@@ -7,7 +7,7 @@ YELLOW='\033[0;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
-title_box() {
+title_box () {
   title="$1"
   width=$(tput cols)
   inner_width=$((width - 2))  # چون دو تا │ داریم
@@ -19,6 +19,26 @@ title_box() {
 
   left_pad=$(((inner_width - title_width_guess) / 2))
   right_pad=$((inner_width - title_width_guess - left_pad + 1))
+
+  top_line=$(printf '─%.0s' $(seq 1 $inner_width))
+
+  echo -e "${BLUE}┌$top_line┐"
+  printf '│%*s%s%*s│\n' "$left_pad" '' "$title" "$right_pad" ''
+  echo -e "└$top_line┘${NC}"
+}
+
+footer_box () {
+  title="$1"
+  width=$(tput cols)
+  inner_width=$((width - 2))  # چون دو تا │ داریم
+  # طول واقعی عنوان (با در نظر گرفتن نویسه‌های چندبایتی)
+  title_len=$(echo -n "$title" | wc -m)
+
+  # اگر ایموجی یا فارسی باشه ممکنه دوبار عرض بخوان، پس بهتره تخمینی کم کنیم:
+  title_width_guess=$((title_len + 2))  # فرضاً دو کاراکتر اضافی برای امنیت
+
+  left_pad=$(((inner_width - title_width_guess) / 2))
+  right_pad=$((inner_width - title_width_guess - left_pad + 3))
 
   top_line=$(printf '─%.0s' $(seq 1 $inner_width))
 
@@ -36,8 +56,8 @@ main_menu () {
     echo -e "${YELLOW} [2] → ${NC}  🚇 Tunnels${NC}"
     echo -e "${YELLOW} [3] → ${NC}  🚇 Reverse Tunnels${NC}"
     echo -e "${YELLOW} [4] → ${NC}  📅 Panels${NC}"
-    echo -e "${YELLOW} [5] → ${NC}  🧱 Firewall & Security${NC}"
-    echo -e ""
+    echo -e "${YELLOW} [5] → ${NC}  🧱 Firewall & Security [Coming soon!]${NC}"
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
     echo -e "${RED} [0] →   Exit${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -53,11 +73,270 @@ main_menu () {
       clear
         reverse_tunnels_menu
         ;;
+      4)
+        clear
+        panels_menu
+        ;;
+      5)
+        clear
+        echo -e "Coming soon...!"
+        read -p "Press Enter to continue..."
+        ;;
       0)
         clear
         echo "Goodbye!"
         break
         ;;
+      *)
+        echo "Wrong Choice!"
+        read -p "Press Enter to continue..."
+        ;;
+  esac
+  done
+}
+
+install_3x_ui () {
+  echo -e "${GREEN}Installing 3XUI by MHSanaei${NC}";
+  bash <(curl -Ls https://raw.githubusercontent.com/mhsanaei/3x-ui/master/install.sh) &> /dev/null &
+  show_progress $!
+  x-ui settings
+  echo -e "${NC}==============================================${NC}"
+  echo -e "${YELLOW}Important note:${NC}"
+  echo -e "${YELLOW}Installed Successfully!${NC}"
+  echo -e "${YELLOW}Backup your login details before returning back to main menu. You can also use 'x-ui settings' command later.${NC}"
+  echo -e "${NC}==============================================${NC}"
+}
+
+uninstall_x_ui () {
+  x-ui uninstall &> /dev/null
+}
+
+menu_x_ui_alireza () {
+  while true; do
+    clear
+    title_box "📅 X-UI/Alireza Menu"
+    echo -e "${YELLOW} [1] → ${NC} Install"
+    echo -e "${YELLOW} [2] → ${NC} View Settings"
+    echo -e "${YELLOW} [3] → ${NC} Uninstall"
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    echo -e "${RED} [0] →   Previous Menu${NC}"
+    read -p "Choose One: " cntype
+    case $cntype in 
+    1)
+      clear
+      install_xui_alireza
+    ;;
+    2)
+    clear
+    x-ui settings
+    read -p "Press Enter to continue..."
+    ;;
+    3)
+    clear
+    x-ui uninstall
+    read -p "Press Enter to continue..."
+    ;;
+    0)
+        break
+      ;;
+      *)
+        echo "Wrong Choice!"
+        read -p "Press Enter to continue..."
+        ;;
+  esac
+  done
+}
+
+menu_3x_ui () {
+  while true; do
+    clear
+    title_box "📅 3X-UI/Sanaei Menu"
+    echo -e "${YELLOW} [1] → ${NC} Install"
+    echo -e "${YELLOW} [2] → ${NC} View Settings"
+    echo -e "${YELLOW} [3] → ${NC} Uninstall"
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    echo -e "${RED} [0] →   Previous Menu${NC}"
+    read -p "Choose One: " cntype
+    case $cntype in 
+    1)
+      clear
+      install_3x_ui
+    ;;
+    2)
+    clear
+    x-ui settings
+    read -p "Press Enter to continue..."
+    ;;
+    3)
+    clear
+    x-ui uninstall
+    read -p "Press Enter to continue..."
+    ;;
+    0)
+        break
+      ;;
+      *)
+        echo "Wrong Choice!"
+        read -p "Press Enter to continue..."
+        ;;
+  esac
+  done
+}
+
+install_xui_alireza () {
+  echo -e "${GREEN}Installing X-UI by Alireza0${NC}";
+  bash <(curl -Ls https://raw.githubusercontent.com/alireza0/x-ui/master/install.sh) &> /dev/null &
+  show_progress $!
+  x-ui settings
+  echo -e "${NC}==============================================${NC}"
+  echo -e "${YELLOW}Important note:${NC}"
+  echo -e "${YELLOW}Installed Successfully!${NC}"
+  echo -e "${YELLOW}Backup your login details before returning back to main menu. You can also use 'x-ui settings' command later.${NC}"
+  echo -e "${NC}==============================================${NC}"
+}
+
+install_marzban_sqlite () {
+  echo -e "${GREEN}Installing Marzban SQLite${NC}"
+  sudo bash -c "$(curl -sL https://github.com/Gozargah/Marzban-scripts/raw/master/marzban.sh)" @ install
+  read -p "Press Enter to continute..."
+}
+
+install_marzban_mysql () {
+  echo -e "${GREEN}Installing Marzban MySQL${NC}"
+  sudo bash -c "$(curl -sL https://github.com/Gozargah/Marzban-scripts/raw/master/marzban.sh)" @ install --database mysql
+  read -p "Press Enter to continute..."
+}
+
+install_marzban_mariadb () {
+  echo -e "${GREEN}Installing Marzban MariaDB${NC}"
+  sudo bash -c "$(curl -sL https://github.com/Gozargah/Marzban-scripts/raw/master/marzban.sh)" @ install --database mariadb
+  read -p "Press Enter to continute..."
+}
+
+install_marzban_node () {
+  echo -e "${GREEN}Installing Marzban Node${NC}"
+  read -p "Enter your node name: " nodename
+  sudo bash -c "$(curl -sL https://github.com/Gozargah/Marzban-scripts/raw/master/marzban-node.sh)" @ install --name $nodename
+  read -p "Press Enter to continute..."
+}
+
+
+
+menu_marzban () {
+  while true; do
+    clear
+    title_box "📅 Marzban Menu"
+    echo -e "${YELLOW} [1] → ${NC} Install [SQLite]"
+    echo -e "${YELLOW} [2] → ${NC} Install [MySQL]"
+    echo -e "${YELLOW} [3] → ${NC} Install [MariaDB]"
+    echo -e "${YELLOW} [4] → ${NC} Nodes"
+    echo -e "${YELLOW} [5] → ${NC} Create Admin"
+    echo -e "${YELLOW} [6] → ${NC} Instant Backup"
+    echo -e "${YELLOW} [7] → ${NC} Marzban Status"
+    echo -e "${YELLOW} [8] → ${NC} Marzban Restart"
+    echo -e "${YELLOW} [9] → ${NC} Uninstall"
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    echo -e "${RED} [0] →   Previous Menu${NC}"
+    read -p "Choose One: " cntype
+    case $cntype in 
+    1)
+      clear
+      install_marzban_sqlite
+    ;;
+    2)
+      clear
+      install_marzban_mysql
+    ;;
+    3)
+      clear
+      install_marzban_mariadb
+    ;;
+    4)
+      clear
+      install_marzban_node
+    ;;
+    5)
+      clear
+      marzban cli admin create
+      read -p "Press Enter to continute..."
+    ;;
+    6)
+      clear
+      marzban backup
+      read -p "Press Enter to continute..."
+    ;;
+    7)
+      clear
+      marzban status
+      read -p "Press Enter to continute..."
+    ;;
+    8)
+      clear
+      marzban restart
+      read -p "Press Enter to continute..."
+    ;;
+    9)
+      clear
+      marzban uninstall
+      read -p "Press Enter to continute..."
+    ;;
+    0)
+        break
+      ;;
+      *)
+        echo "Wrong Choice!"
+        read -p "Press Enter to continue..."
+        ;;
+  esac
+  done
+}
+
+panels_menu () {
+    while true; do
+    clear
+    title_box "📅 Panels Menu"
+    echo -e "${YELLOW} [1] → ${NC} 3X-UI/Sanaei"
+    echo -e "${YELLOW} [2] → ${NC} X-UI/Alireza"
+    echo -e "${YELLOW} [3] → ${NC} Marzban"
+    echo -e "${YELLOW} [4] → ${NC} Marzneshin [Coming Soon!]"
+    echo -e "${YELLOW} [5] → ${NC} S-UI"
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    echo -e "${RED} [0] →   Previous Menu${NC}"
+    read -p "Choose One: " cntype
+    case $cntype in 
+      1)
+        clear
+        menu_3x_ui
+        ;;
+      2)
+        clear
+        menu_x_ui_alireza
+        ;;
+      3)
+        clear
+        menu_marzban
+        ;;
+      4)
+        clear
+        echo "Marzneshin will be added soon"; # TODO 
+        read -p "Press Enter to continue..."
+        ;;
+      5)
+        clear
+        echo -e "${GREEN}Installing S-UI by Alireza0${NC}";
+        bash <(curl -Ls https://raw.githubusercontent.com/alireza0/s-ui/master/install.sh) &> /dev/null &
+        show_progress $!
+        s-ui settings
+        echo -e "${NC}==============================================${NC}"
+        echo -e "${YELLOW}Important note:${NC}"
+        echo -e "${YELLOW}Installed Successfully!${NC}"
+        echo -e "${YELLOW}Backup your login details before returning back to main menu. You can also use 's-ui settings' command later.${NC}"
+        echo -e "${NC}==============================================${NC}"
+        read -p "Press Enter to continue..."
+        ;;
+      0)
+        break
+      ;;
       *)
         echo "Wrong Choice!"
         read -p "Press Enter to continue..."
@@ -78,7 +357,8 @@ system_settings () {
     echo -e "${YELLOW} [6] → ${NC} Password Settings"
     echo -e "${YELLOW} [7] → ${NC} Certificate Management"
     echo -e "${YELLOW} [8] → ${NC} Network Information"
-    echo -e ""
+    echo -e "${YELLOW} [9] → ${NC} Install Softwares"
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -122,6 +402,281 @@ system_settings () {
         network_information
         read -p "Press Enter to continue..."
         ;;
+      9)
+      clear
+        install_software
+        ;;
+      0)
+        break
+      ;;
+      *)
+        echo "Wrong Choice!"
+        read -p "Press Enter to continue..."
+        ;;
+  esac
+  done
+}
+
+uninstall_software() {
+    local pkg="$1"
+    
+    echo -e "${YELLOW}Removing $pkg completely...${NC}"
+    
+    # توقف سرویس‌های مرتبط
+    sudo systemctl stop "$pkg" 2>/dev/null
+    sudo systemctl disable "$pkg" 2>/dev/null
+    
+    # حذف با APT
+    sudo apt-get purge --auto-remove "$pkg" -y
+    sudo apt-get autoremove -y
+    sudo apt-get clean
+    
+    # ریست کش هش
+    hash -r
+    
+    # حذف فایل‌های باقیمانده
+    sudo rm -rf \
+        "/etc/$pkg" \
+        "/var/lib/$pkg" \
+        "/usr/share/$pkg" \
+        "/usr/sbin/$pkg" \
+        "/usr/bin/$pkg"
+        
+    sudo updatedb
+    echo -e "${GREEN}$pkg successfully removed!${NC}"
+}
+
+check_installed() {
+    local pkg="$1"
+    
+    # ریست کش هش پوسته
+    hash -r 2>/dev/null
+    
+    # بررسی دو مرحله‌ای
+    if command -v "$pkg" >/dev/null 2>&1 || \
+       dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "ok installed"; then
+        return 0
+    else
+        return 1
+    fi
+}
+
+
+show_progress() {
+    local pid=$1
+    local spinstr='|/-\'
+    local idx=0
+    while kill -0 "$pid" 2>/dev/null; do
+        printf '[%s]\r' "${spinstr:idx%4:1}"
+        sleep 0.1
+        ((idx++))
+    done
+    printf ' \r'  # پاک کردن خط پس از اتمام
+}
+
+install_software () {
+    while true; do
+    clear
+    title_box "🔴 Install software"
+    echo -e "${YELLOW} [1] → ${NC} Docker"
+    echo -e "${YELLOW} [2] → ${NC} Docker (Iran)"
+    echo -e "${YELLOW} [3] → ${NC} Haproxy"
+    echo -e "${YELLOW} [4] → ${NC} Nginx"
+    echo -e "${YELLOW} [5] → ${NC} Apache"
+    echo -e "${YELLOW} [6] → ${NC} UFW"
+    echo -e "${YELLOW} [7] → ${NC} jq"
+    echo -e "${YELLOW} [8] → ${NC} netplan"
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
+    echo -e "${RED} [0] →   Previous Menu${NC}"
+    read -p "Choose One: " cntype
+    case $cntype in 
+      1)
+        clear
+        if check_installed "docker"; then
+            echo "Docker is already installed!"
+            read -p "Do you want to remove this software? [y/n]: " ask
+              if [[ "$ask" == "y" || "$ask" == "Y" ]]; then
+                uninstall_software "docker"
+              else
+                continue
+              fi
+        else
+            echo "Installing Docker..."
+            if check_installed "curl"; then
+              echo -e "${GREEN}Curl already installed!${NC}"
+            else
+              echo -e "${BLUE}Installing curl...${NC}"
+              apt install curl > /dev/null
+            fi
+            curl -fsSL https://get.docker.com | sh > /dev/null
+            docker -v
+        fi
+        read -p "Press Enter to conitnue..."
+        ;;
+      2)
+        clear
+        echo -e "${BLUE}Cheking if docker is already installed...${NC}"
+        if check_installed "docker"; then
+            docker -v
+            echo -e "${GREEN}Docker already installed!${NC}"
+            read -p "Do you want to remove this software? [y/n]: " ask
+            if [[ "$ask" == "y" || "$ask" == "Y" ]]; then
+              uninstall_software "docker"
+            else
+              continue
+            fi
+        else
+          echo -e "${BLUE}Installing Docker...${NC}"
+          mv /etc/systemd/resolved.conf /etc/systemd/resolved.conf.bak
+          echo -e "${YELLOW}[BACKUP]: resolved.conf${NC}"
+          touch /etc/systemd/resolved.conf
+          echo -e "${YELLOW}[NEW]: resolved.conf${NC}"
+          echo -e "DNS=dns.403.online\nDNSOverTLS=yes" >> /etc/systemd/resolved.conf
+          echo -e "${YELLOW}[INFO]: DNS Changed.${NC}"
+
+          mv /etc/resolv.conf /etc/resolv.conf.bak
+          echo -e "${YELLOW}[BACKUP]: resolv.conf${NC}"
+          touch /etc/resolv.conf
+          echo -e "${YELLOW}[NEW]: resolv.conf${NC}"
+          echo -e "nameserver 185.51.200.2\nnameserver 178.22.122.100" > /etc/resolv.conf
+          echo -e "${YELLOW}[INFO]: Nameservers Changed.${NC}"
+          systemctl restart systemd-resolved
+          echo -e "${YELLOW}[INFO]: system-resolved restarted.${NC}"
+          if check_installed "curl"; then
+              echo -e "${GREEN}Curl already installed!${NC}"
+          else
+            echo -e "${BLUE}Installing curl...${NC}"
+            apt install curl > /dev/null
+          fi
+          curl -fsSL https://get.docker.com | sh > /dev/null &
+          show_progress $!
+          if check_installed "docker"; then
+              docker -v
+              echo -e "${GREEN}Docker installed successfully!${NC}"
+          else
+            echo -e "${RED}Docker installation failed!${NC}"
+          fi
+          rm /etc/systemd/resolved.conf
+          rm /etc/resolv.conf
+          mv /etc/systemd/resolved.conf.bak /etc/systemd/resolved.conf
+          mv /etc/resolv.conf.bak /etc/resolv.conf
+          echo -e "${YELLOW}[INFO]: Restoring DNS and Nameservers.${NC}"
+          mkdir /etc/docker
+          touch /etc/docker/daemon.json
+          echo -e "{\n  "registry-mirrors": ["https://docker.arvancloud.ir"]\n}" > /etc/docker/daemon.json
+          echo -e "${YELLOW}[INFO]: Iran registry mirrors added to daemon.json.${NC}"
+          systemctl daemon-reload
+          systemctl restart docker
+          echo -e "${GREEN}[INFO]: Finished!${NC}"
+        fi
+        read -p "Press Enter to conitnue..."
+        ;;
+      3)
+      clear
+      if check_installed "haproxy"; then
+          echo -e "${GREEN}Haproxy is already installed!${NC}"
+          read -p "Do you want to remove this software? [y/n]: " ask
+          if [[ "$ask" == "y" || "$ask" == "Y" ]]; then
+            uninstall_software "haproxy"
+          else
+            continue
+          fi
+      else
+        echo -e "${BLUE}Installing Haproxy...${NC}"
+        apt install haproxy -y > /dev/null
+        haproxy -v
+        read -p "Press Enter to continue..."
+      fi
+      ;;
+      4)
+      clear
+      if check_installed "nginx"; then
+          echo -e "${GREEN}nginx already installed!${NC}"
+          read -p "Do you want to remove this software? [y/n]: " ask
+          if [[ "$ask" == "y" || "$ask" == "Y" ]]; then
+            uninstall_software "nginx"
+          else
+            continue
+          fi
+      else
+        echo -e "${BLUE}Installing nginx...${NC}"
+        apt install nginx -y > /dev/null
+        nginx -v
+      fi
+      read -p "Press Enter to continue..."
+      ;;
+      5)
+      clear
+      if check_installed "apache2"; then
+        apache2 -v
+        echo -e "${GREEN}apache2 already installed!${NC}"
+        read -p "Do you want to remove this software? [y/n]: " ask
+          if [[ "$ask" == "y" || "$ask" == "Y" ]]; then
+            uninstall_software "apache2"
+          else
+            continue
+          fi
+      else
+        echo -e "${BLUE}Installing apache2...${NC}"
+        apt install apache2 -y > /dev/null
+        apache2 -v
+      fi
+      read -p "Press Enter to continue..."
+      ;;
+      6)
+      clear
+      if check_installed "ufw"; then
+        ufw --version
+        echo -e "${GREEN}ufw already installed!${NC}"
+        read -p "Do you want to remove this software? [y/n]: " ask
+          if [[ "$ask" == "y" || "$ask" == "Y" ]]; then
+            uninstall_software "ufw"
+          else
+            continue
+          fi
+      else
+        echo -e "${BLUE}Installing ufw...${NC}"
+        apt install ufw -y > /dev/null
+        ufw --version
+      fi
+      read -p "Press Enter to continue..."
+      ;;
+      7)
+      clear
+      if check_installed "jq"; then
+        jq --version
+        echo -e "${GREEN}jq already installed!${NC}"
+        read -p "Do you want to remove this software? [y/n]: " ask
+          if [[ "$ask" == "y" || "$ask" == "Y" ]]; then
+            uninstall_software "jq"
+          else
+            continue
+          fi
+      else
+        echo -e "${BLUE}Installing jq...${NC}"
+        apt install jq -y > /dev/null
+        jq --version
+      fi
+      read -p "Press Enter to continue..."
+      ;;
+      8)
+      clear
+      if check_installed "netplan.io"; then
+        netplan --version > /dev/null
+        echo -e "${GREEN}netplan already installed!${NC}"
+        read -p "Do you want to remove this software? [y/n]: " ask
+          if [[ "$ask" == "y" || "$ask" == "Y" ]]; then
+            uninstall_software "netplan.io"
+          else
+            continue
+          fi
+      else
+        echo -e "${BLUE}Installing netplan...${NC}"
+        apt install netplan.io -y > /dev/null
+        netplan --version > /dev/null
+      fi
+      read -p "Press Enter to continue..."
+      ;;
       0)
         break
       ;;
@@ -137,14 +692,26 @@ tunnels_menu () {
     while true; do
     clear
     title_box "🚇 Tunnels"
-    echo -e "${YELLOW} [1] → ${NC} 6TO4"
-    echo -e ""
+    echo -e "${YELLOW} [1] → ${NC} 6TO4 using rc.local [Coming Soon!]"
+    echo -e "${YELLOW} [2] → ${NC} Chisel SIT + Netplan [Coming Soon!]"
+    echo -e "${YELLOW} [3] → ${NC} ipvsadm [Coming Soon!]"
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
       1)
         clear
-        echo "Tunnel 6 to 4 Chosen...!"
+        echo "Tunnel 6to4 Coming Soon!"
+        read -p "Press Enter to conitnue..."
+        ;;
+      2)
+        clear
+        echo "Chisel [SIT - Netplan] Coming Soon!"
+        read -p "Press Enter to conitnue..."
+        ;;
+      3)
+        clear
+        echo "Tunnel ipvsadm Coming Soon!"
         read -p "Press Enter to conitnue..."
         ;;
       0)
@@ -163,13 +730,25 @@ reverse_tunnels_menu () {
     clear
     title_box "🚇 Reverse Tunnels"
     echo -e "${YELLOW} [1] → ${NC} Backhaul Freemium"
-    echo -e ""
+    echo -e "${YELLOW} [2] → ${NC} RTT Radkesvat [Armanibash] [Coming Soon!]"
+    echo -e "${YELLOW} [3] → ${NC} Rathole [Coming Soon!]"
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
     case $cntype in 
       1)
         clear
         backhaul_menu
+        ;;
+      2)
+        clear
+        echo "RTT Radkesvat [Armanibash] Coming Soon!"
+        read -p "Press Enter to conitnue..."
+        ;;
+      3)
+        clear
+        echo "Rathole Coming Soon!"
+        read -p "Press Enter to conitnue..."
         ;;
       0)
         break
@@ -189,7 +768,7 @@ backhaul_menu () {
     echo -e "${YELLOW} [1] → ${NC} Install/Update Backhaul Free Script"
     echo -e "${YELLOW} [2] → ${NC} Available Configs & Services"
     echo -e "${YELLOW} [3] → ${NC} Create New Config/Service"
-    echo -e ""
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -380,6 +959,7 @@ shopt -u nullglob
 
 if [[ ${#files[@]} -eq 0 ]]; then
   echo -e "${RED}❌ No Backhaul configs found. Create a new Config/Service first.${NC}"
+  footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
   read -p $'\nPress Enter to go back...' dummy
   return
 fi
@@ -408,8 +988,8 @@ fi
     echo -e "${YELLOW}[$i] → ${NC}$config_name [${BLUE}$display_type${NC}] ($indicator)"
     options+=("$config_name")
     ((i++))
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
   done
-
   echo -e "${RED}\n[0] →  Go Back${NC}"
   read -p $'\n📦 Choose a config by number: ' choice
 
@@ -456,6 +1036,7 @@ fi
         break
         ;;
       8) break ;;
+      0) break ;;
       *) echo "❌ Invalid option." ;;
     esac
   done
@@ -494,7 +1075,7 @@ create_backhaul_service () {
     title_box "➕ Create new Backhaul Service"
     echo -e "${YELLOW} [1] → ${NC} Server (Usually Iran)"
     echo -e "${YELLOW} [2] → ${NC} Client"
-    echo -e ""
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -529,7 +1110,7 @@ server_transport_menu () {
     echo -e "${YELLOW} [5] → ${NC} Websocket Multiplexing (WSMUX)"
     echo -e "${YELLOW} [6] → ${NC} Secure Websocket Multiplexing (WSSMUX)"
     echo -e "${YELLOW} [7] → ${NC} UDP"
-    echo -e ""
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -1049,7 +1630,7 @@ client_transport_menu () {
     echo -e "${YELLOW} [5] → ${NC} Websocket Multiplexing (WSMUX)"
     echo -e "${YELLOW} [6] → ${NC} Secure Websocket Multiplexing (WSSMUX)"
     echo -e "${YELLOW} [7] → ${NC} UDP"
-    echo -e ""
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
@@ -1107,7 +1688,7 @@ while true; do
     echo -e "${YELLOW} [2] → ${NC} Google"
     echo -e "${YELLOW} [3] → ${NC} Cloudflare"
     echo -e "${YELLOW} [4] → ${NC} Shecan"
-    echo -e ""
+    footer_box "©️  Allrights reserved by github.com/sirpasha - 2025"
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in 
