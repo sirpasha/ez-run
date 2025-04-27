@@ -3,7 +3,7 @@
  
  #### 💻 Copy and Run...
  ~~~
- wget https://raw.githubusercontent.com/sirpasha/ez-run/refs/heads/master/ez-run.sh && chmod +x ez-run.sh && bash ez-run.sh
+ sudo bash -c "$(curl -sL https://raw.githubusercontent.com/sirpasha/ez-run/refs/heads/master/ez-run.sh)"
  ~~~
 
 #### ☑️ To-Do
