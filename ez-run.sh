@@ -600,6 +600,21 @@ ipv6_ssh_is_v6() {
   [[ "$server_ip" == *:* ]]
 }
 
+ipv6_sshd_v6_only() {
+  # True when sshd listens on IPv6 but NOT on IPv4. Disabling IPv6 in that
+  # state locks you out of the server completely.
+  local v4 v6
+  v4=$(ss -tlnH 2>/dev/null | awk '{print $4}' | grep -cE '^(0\.0\.0\.0|\*|127\.0\.0\.1):22$')
+  v6=$(ss -tlnH 2>/dev/null | awk '{print $4}' | grep -cE '^\[::\]:22$')
+  [ "$v6" -gt 0 ] && [ "$v4" -eq 0 ]
+}
+
+ipv6_cancel_rollback() {
+  sudo systemctl stop ezrun-ipv6-rollback.timer &> /dev/null
+  sudo systemctl reset-failed ezrun-ipv6-rollback.timer &> /dev/null
+  sudo systemctl reset-failed ezrun-ipv6-rollback.service &> /dev/null
+}
+
 ipv6_set() {
   local state="$1"   # disable | enable
   local value
@@ -614,6 +629,14 @@ ipv6_set() {
     echo -e "${RED}You are connected to this server over IPv6.${NC}"
     echo -e "${RED}Disabling IPv6 now would drop your SSH session.${NC}"
     echo -e "${YELLOW}Connect over IPv4 first, then run this again.${NC}"
+    return 1
+  fi
+
+  # If sshd only listens on IPv6, disabling IPv6 makes the server unreachable.
+  if [ "$state" = "disable" ] && ipv6_sshd_v6_only; then
+    echo -e "${RED}sshd is listening on IPv6 only.${NC}"
+    echo -e "${RED}Disabling IPv6 would lock you out of this server.${NC}"
+    echo -e "${YELLOW}Fix /etc/ssh/sshd_config first: set 'ListenAddress 0.0.0.0' and 'AddressFamily any', then restart ssh.${NC}"
     return 1
   fi
 
@@ -650,6 +673,21 @@ ipv6_set() {
     return 1
   fi
   echo -e "${GREEN}IPv4 connectivity OK.${NC}"
+
+  if [ "$state" = "disable" ]; then
+    # Dead-man switch: if this session dies (or you lose SSH), IPv6 is
+    # restored automatically after 3 minutes.
+    if command -v systemd-run > /dev/null 2>&1; then
+      sudo systemd-run --on-active=180 --unit=ezrun-ipv6-rollback \
+        /bin/sh -c 'sysctl -w net.ipv6.conf.all.disable_ipv6=0; sysctl -w net.ipv6.conf.default.disable_ipv6=0; sed -i "/disable_ipv6/d" /etc/sysctl.conf' &> /dev/null
+      echo -e "${YELLOW}Safety: IPv6 will be re-enabled automatically in 3 minutes unless you confirm.${NC}"
+      read -p "Press Enter to KEEP IPv6 disabled (cancels the auto-rollback)... " _
+      ipv6_cancel_rollback
+      echo -e "${GREEN}Auto-rollback cancelled. IPv6 stays disabled.${NC}"
+    fi
+  else
+    ipv6_cancel_rollback
+  fi
 }
 
 ipv6_menu () {
@@ -1166,54 +1204,82 @@ fix_hosts_entry() {
   echo -e "Host file OK!"
 }
 
+DNS_DROPIN="/etc/systemd/resolved.conf.d/99-ezrun-dns.conf"
+DNS_BACKUP="/etc/resolv.conf.ezrun.bak"
+
+dns_works() {
+  # 1) Can we reach the first configured DNS server on port 53?
+  local first="${1:-8.8.8.8}"
+  if timeout 5 bash -c "cat < /dev/null > /dev/tcp/$first/53" 2>/dev/null; then
+    return 0
+  fi
+  # 2) Fallback: does a well-known name resolve at all?
+  timeout 8 getent hosts one.one.one.one > /dev/null 2>&1
+}
+
 apply_nameservers() {
   local servers=("$@")
 
-  sudo chattr -i /etc/resolv.conf &> /dev/null
-
-  # On Ubuntu/Debian /etc/resolv.conf is usually a symlink to the systemd-resolved
-  # stub. Writing to it does nothing, so replace it with a real file first.
-  if [ -L /etc/resolv.conf ]; then
-    local target
-    target=$(readlink -f /etc/resolv.conf)
-    if [ -n "$target" ] && [ -f "$target" ]; then
-      sudo cp -a "$target" "${target}.bak" &> /dev/null
-    fi
-    sudo rm -f /etc/resolv.conf
-    sudo touch /etc/resolv.conf
-    echo -e "${YELLOW}[INFO]: /etc/resolv.conf was a symlink; replaced with a real file.${NC}"
+  # Keep a copy of the current state so we can roll back if DNS breaks.
+  if [ -f /etc/resolv.conf ] && [ ! -L /etc/resolv.conf ]; then
+    sudo cp -a /etc/resolv.conf "$DNS_BACKUP" &> /dev/null
   fi
 
-  {
-    for s in "${servers[@]}"; do
-      echo "nameserver $s"
-    done
-    echo "options timeout:2 attempts:2"
-  } | sudo tee /etc/resolv.conf > /dev/null
-
-  sudo chattr +i /etc/resolv.conf &> /dev/null
-
-  # Restart the local resolver and flush its cache so the new DNS is used at once.
-  if systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved\.service'; then
+  if [ -L /etc/resolv.conf ] && systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved\.service'; then
+    # systemd-resolved owns /etc/resolv.conf. Configure it the supported way
+    # and NEVER delete the symlink or lock the file with chattr: doing that
+    # breaks the resolver permanently and makes sshd hang on name lookups.
+    sudo mkdir -p /etc/systemd/resolved.conf.d
+    {
+      echo "[Resolve]"
+      echo "DNS=${servers[*]}"
+      echo "FallbackDNS=1.1.1.1 8.8.8.8"
+      echo "DNSStubListener=yes"
+    } | sudo tee "$DNS_DROPIN" > /dev/null
     sudo systemctl restart systemd-resolved &> /dev/null
     command -v resolvectl > /dev/null && sudo resolvectl flush-caches &> /dev/null
-    echo -e "${YELLOW}[INFO]: systemd-resolved restarted and cache flushed.${NC}"
+    echo -e "${YELLOW}[INFO]: DNS set via systemd-resolved drop-in (resolv.conf untouched).${NC}"
+  else
+    # Plain file: write it, but never chattr +i. Locking the file is what
+    # prevented recovery last time.
+    sudo chattr -i /etc/resolv.conf &> /dev/null
+    {
+      for s in "${servers[@]}"; do
+        echo "nameserver $s"
+      done
+      echo "options timeout:2 attempts:2"
+    } | sudo tee /etc/resolv.conf > /dev/null
+    echo -e "${YELLOW}[INFO]: /etc/resolv.conf written (not locked).${NC}"
   fi
+
   if systemctl list-unit-files 2>/dev/null | grep -q '^dnsmasq\.service'; then
     sudo systemctl restart dnsmasq &> /dev/null
-    echo -e "${YELLOW}[INFO]: dnsmasq restarted.${NC}"
   fi
   if systemctl list-unit-files 2>/dev/null | grep -q '^nscd\.service'; then
     sudo systemctl restart nscd &> /dev/null
   fi
+
+  # Verify, and roll back automatically if DNS is broken.
+  if ! dns_works "${servers[0]}"; then
+    echo -e "${RED}DNS verification failed. Rolling back...${NC}"
+    sudo rm -f "$DNS_DROPIN"
+    if [ -f "$DNS_BACKUP" ]; then
+      sudo chattr -i /etc/resolv.conf &> /dev/null
+      sudo cp -a "$DNS_BACKUP" /etc/resolv.conf
+    fi
+    sudo systemctl restart systemd-resolved &> /dev/null
+    echo -e "${YELLOW}Rolled back to the previous DNS configuration.${NC}"
+    return 1
+  fi
+  echo -e "${GREEN}DNS verified.${NC}"
 }
 
 verify_dns() {
   echo -e "\n${YELLOW}Verifying DNS resolution...${NC}"
-  if getent hosts get.docker.com > /dev/null 2>&1; then
-    echo -e "${GREEN}DNS OK: get.docker.com resolved.${NC}"
+  if timeout 8 getent hosts one.one.one.one > /dev/null 2>&1; then
+    echo -e "${GREEN}DNS OK: names resolve correctly.${NC}"
   else
-    echo -e "${RED}DNS check failed: get.docker.com did not resolve.${NC}"
+    echo -e "${RED}DNS check failed: names did not resolve.${NC}"
   fi
 }
 
