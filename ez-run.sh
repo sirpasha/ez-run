@@ -82,12 +82,23 @@ xray_installed() { command -v xray > /dev/null 2>&1; }
 xray_is_running() { systemctl is-active --quiet xray 2>/dev/null; }
 
 xray_state_init() {
-  sudo mkdir -p "$XRAY_STATE_DIR" 2>/dev/null
-  sudo chmod 700 "$XRAY_STATE_DIR" 2>/dev/null
+  # -n: never block on a password prompt (this also runs in background jobs).
+  sudo -n mkdir -p "$XRAY_STATE_DIR" 2>/dev/null || mkdir -p "$XRAY_STATE_DIR" 2>/dev/null
+  sudo -n chmod 700 "$XRAY_STATE_DIR" 2>/dev/null
 }
 
 xray_ip_cache_clear() {
   sudo rm -f "$XRAY_IP_CACHE".* 2>/dev/null
+}
+
+# Write a cache file, preferring sudo but falling back to a plain write.
+# Never prompts: this is also called from background refresh jobs.
+_xray_cache_write() {
+  local file="$1" value="$2"
+  xray_state_init
+  if ! printf '%s' "$value" | sudo -n tee "$file" > /dev/null 2>&1; then
+    printf '%s' "$value" > "$file" 2>/dev/null
+  fi
 }
 
 _xray_cache_fresh() {
@@ -98,38 +109,95 @@ _xray_cache_fresh() {
   [ $((now - mtime)) -lt "$ttl" ]
 }
 
+# True only for a plausible IPv4/IPv6 literal (rejects HTML error pages).
+_is_ip() {
+  local s="$1"
+  [ -z "$s" ] && return 1
+  [ ${#s} -gt 45 ] && return 1
+  [[ "$s" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && return 0
+  [[ "$s" =~ ^[0-9a-fA-F:]+$ && "$s" == *:* ]] && return 0
+  return 1
+}
+
 server_public_ip() {
   local cache="$XRAY_IP_CACHE.server" ip
   if _xray_cache_fresh "$cache" 300; then cat "$cache" 2>/dev/null; return; fi
   ip=$(curl -s --max-time 2 https://api.ipify.org 2>/dev/null)
-  [ -z "$ip" ] && ip=$(curl -s --max-time 2 https://ifconfig.me 2>/dev/null)
-  [ -z "$ip" ] && ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{print $7; exit}')
+  _is_ip "$ip" || ip=$(curl -s --max-time 2 https://ifconfig.me 2>/dev/null)
+  _is_ip "$ip" || ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{print $7; exit}')
+  # Cache the result (even a local fallback) so we do not hammer the network.
   if [ -n "$ip" ]; then
-    xray_state_init
-    echo "$ip" | sudo tee "$cache" > /dev/null 2>&1
+    _xray_cache_write "$cache" "$ip"
   fi
   echo "${ip:-unknown}"
+}
+
+# Spawn a background refresh, but at most once every 15s.
+# Uses a self-expiring marker (mtime based) so a killed background job
+# can never leave a permanent lock behind.
+_xray_bg_refresh() {
+  local fn="$1" mark="$XRAY_IP_CACHE.$1.attempt"
+  if [ -f "$mark" ]; then
+    local mtime now
+    mtime=$(stat -c %Y "$mark" 2>/dev/null || echo 0)
+    now=$(date +%s)
+    [ $((now - mtime)) -lt 15 ] && return 0
+  fi
+  touch "$mark" 2>/dev/null
+  ( "$fn" > /dev/null 2>&1 < /dev/null ) &
+}
+
+# Non-blocking variant for menus/headers: cached value or a local guess,
+# with a background refresh when the cache is stale.
+server_public_ip_cached() {
+  local cache="$XRAY_IP_CACHE.server" ip=""
+  if [ -f "$cache" ]; then
+    ip=$(cat "$cache" 2>/dev/null)
+  fi
+  _is_ip "$ip" || ip=""
+  if [ -z "$ip" ]; then
+    ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{print $7; exit}')
+    [ -z "$ip" ] && ip="unknown"
+  fi
+  echo "$ip"
+  if ! _xray_cache_fresh "$cache" 300; then
+    _xray_bg_refresh server_public_ip
+  fi
 }
 
 xray_proxy_ip() {
   local cache="$XRAY_IP_CACHE.proxy" ip
   if _xray_cache_fresh "$cache" 60; then cat "$cache" 2>/dev/null; return; fi
   ip=$(curl -s --max-time 6 --socks5-hostname "127.0.0.1:$XRAY_SOCKS_PORT" https://api.ipify.org 2>/dev/null)
-  if [ -n "$ip" ]; then
-    xray_state_init
-    echo "$ip" | sudo tee "$cache" > /dev/null 2>&1
-  fi
+  _is_ip "$ip" || ip=""
+  # Cache failures too (short TTL) so menus do not spawn a request every render.
+  _xray_cache_write "$cache" "${ip:-unknown}"
   echo "${ip:-unknown}"
+}
+
+# Non-blocking variant for menus/headers: never waits on the network.
+# Returns the cached proxy IP, or "connected" if we have not resolved it yet,
+# and kicks off a background refresh when the cache is stale.
+xray_proxy_ip_cached() {
+  local cache="$XRAY_IP_CACHE.proxy" ip=""
+  if [ -f "$cache" ]; then
+    ip=$(cat "$cache" 2>/dev/null)
+  fi
+  _is_ip "$ip" || ip="resolving..."
+  echo "$ip"
+  if ! _xray_cache_fresh "$cache" 60; then
+    _xray_bg_refresh xray_proxy_ip
+  fi
 }
 
 # Printed under every title_box: green when connected, neutral when not.
 xray_status_line() {
   local ip
   if xray_is_running; then
-    ip=$(xray_proxy_ip)
+    ip=$(xray_proxy_ip_cached)
     echo -e "${GREEN}● Xray: CONNECTED${NC}  ${GREEN}IP: $ip${NC}"
   else
-    ip=$(server_public_ip)
+    ip=$(server_public_ip_cached)
     echo -e "${NC}○ Xray: disconnected  IP: $ip${NC}"
   fi
 }
@@ -440,16 +508,28 @@ xray_config_test() {
 }
 
 xray_install() {
+  local was_installed=0
   if xray_installed; then
+    was_installed=1
     echo -e "${GREEN}Xray-core already installed: $(xray version 2>/dev/null | head -n1)${NC}"
     read -p "Reinstall / update? [y/N]: " ans
     [[ "$ans" != "y" && "$ans" != "Y" ]] && return 0
   fi
-  if ! run_loading "Installing Xray-core" bash -c 'curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh -o /tmp/xray-install.sh && bash /tmp/xray-install.sh install'; then
+  if ! run_loading "Installing Xray-core" bash -c 'curl -fsSL -H "Cache-Control: no-cache" -H "Pragma: no-cache" "https://github.com/XTLS/Xray-install/raw/main/install-release.sh?ezrun_nocache=$(date +%s)-$RANDOM" -o /tmp/xray-install.sh && bash /tmp/xray-install.sh install'; then
     echo -e "${RED}Xray-core installation failed.${NC}"
     return 1
   fi
   xray version 2>/dev/null | head -n1
+
+  # Fresh install: guide the user straight to pasting a config link.
+  if [ "$was_installed" -eq 0 ] && [ ! -f "$XRAY_LINK_FILE" ]; then
+    echo ""
+    echo -e "${YELLOW}Next step: paste your config link so Xray can connect.${NC}"
+    read -p "Set config link now? [Y/n]: " ans
+    if [[ "$ans" != "n" && "$ans" != "N" ]]; then
+      xray_set_link
+    fi
+  fi
 }
 
 xray_set_link() {
@@ -547,7 +627,7 @@ xray_uninstall() {
   read -p "Remove Xray-core completely? [y/N]: " ans
   [[ "$ans" != "y" && "$ans" != "Y" ]] && return 0
   run_loading "Stopping Xray" sudo systemctl stop xray
-  run_loading "Removing Xray-core" bash -c 'curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh -o /tmp/xray-install.sh && bash /tmp/xray-install.sh remove'
+  run_loading "Removing Xray-core" bash -c 'curl -fsSL -H "Cache-Control: no-cache" -H "Pragma: no-cache" "https://github.com/XTLS/Xray-install/raw/main/install-release.sh?ezrun_nocache=$(date +%s)-$RANDOM" -o /tmp/xray-install.sh && bash /tmp/xray-install.sh remove'
   sudo rm -f "$XRAY_LINK_FILE" "$XRAY_META_FILE"
   xray_ip_cache_clear
   echo -e "${GREEN}Xray-core removed.${NC}"
@@ -561,20 +641,26 @@ xray_menu() {
       echo -e " Version  : ${GREEN}$(xray version 2>/dev/null | head -n1)${NC}"
     else
       echo -e " Version  : ${RED}not installed${NC}"
+      echo -e " ${BLUE}ℹ  Optional: install Xray-core only if this server needs a proxy${NC}"
+      echo -e " ${BLUE}   to reach the internet (e.g. blocked servers). SSH is never affected.${NC}"
     fi
     if xray_is_running; then
       echo -e " Status   : ${GREEN}CONNECTED${NC}"
-      echo -e " Out IP   : ${GREEN}$(xray_proxy_ip)${NC}"
+      echo -e " Out IP   : ${GREEN}$(xray_proxy_ip_cached)${NC}"
     else
       echo -e " Status   : ${NC}disconnected${NC}"
-      echo -e " Server IP: ${NC}$(server_public_ip)${NC}"
+      echo -e " Server IP: ${NC}$(server_public_ip_cached)${NC}"
     fi
     if [ -f "$XRAY_META_FILE" ]; then
       echo -e " Config   : ${YELLOW}$(sudo cat "$XRAY_META_FILE" 2>/dev/null)${NC}"
     fi
     echo -e " Local    : SOCKS 127.0.0.1:$XRAY_SOCKS_PORT | HTTP 127.0.0.1:$XRAY_HTTP_PORT"
     echo ""
-    echo -e "${YELLOW} [1] → ${NC} Install / Update Xray-core"
+    if xray_installed; then
+      echo -e "${YELLOW} [1] → ${NC} Update / Reinstall Xray-core"
+    else
+      echo -e "${GREEN} [1] → ${NC} ${GREEN}Install Xray-core (optional)${NC}"
+    fi
     echo -e "${YELLOW} [2] → ${NC} Set config link (paste)"
     echo -e "${YELLOW} [3] → ${NC} Connect (background)"
     echo -e "${YELLOW} [4] → ${NC} Disconnect"
@@ -598,36 +684,35 @@ xray_menu() {
   done
 }
 
-# First run: offer to install Xray-core and take a config link.
-xray_first_run() {
-  [ -f "$XRAY_STATE_DIR/.asked" ] && return 0
-  xray_state_init
-  sudo touch "$XRAY_STATE_DIR/.asked" 2>/dev/null
-
-  clear
-  title_box "🛰️  First Run Setup"
-  echo -e "${YELLOW}Install Xray-core now and connect through your own config?${NC}"
-  echo -e "${YELLOW}This lets the server download packages even when direct access is blocked.${NC}"
-  echo -e "${YELLOW}Your SSH connection is never touched (proxy listens on 127.0.0.1 only).${NC}"
-  echo ""
-  read -p "Install Xray-core now? [Y/n]: " ans
-  if [[ "$ans" == "n" || "$ans" == "N" ]]; then
-    echo -e "${YELLOW}Skipped. You can use Main Menu → Xray Core later.${NC}"
-    sleep 1
-    return 0
-  fi
-
-  xray_install || { read -p "Press Enter to continue..."; return 1; }
-  xray_set_link
-  read -p "Press Enter to continue..."
-}
-
 main_menu () {
-  xray_first_run
   while true; do
     clear
     title_box "🚀 Main Menu"
-    echo -e "${YELLOW} [1] → ${NC}  🛰️  Xray Core (background proxy)"
+
+    # ── Xray Core: optional, visually separated so it stands out ──
+    local xr_div xr_w
+    xr_w=$(tput cols 2>/dev/null)
+    [[ "$xr_w" =~ ^[0-9]+$ ]] || xr_w=80
+    [ "$xr_w" -lt 20 ] && xr_w=80
+    xr_div=$(printf '═%.0s' $(seq 1 $((xr_w - 2))))
+    if xray_is_running; then
+      echo -e "${GREEN}${xr_div}${NC}"
+      echo -e "${GREEN} 🛰️  [1] Xray Core  ● CONNECTED  →  $(xray_proxy_ip_cached)${NC}"
+      echo -e "${GREEN}     Downloads are routed through your config.${NC}"
+      echo -e "${GREEN}${xr_div}${NC}"
+    elif xray_installed; then
+      echo -e "${YELLOW}${xr_div}${NC}"
+      echo -e "${YELLOW} 🛰️  [1] Xray Core  ○ installed, not connected${NC}"
+      echo -e "${YELLOW}     Open it to set a config link and connect.${NC}"
+      echo -e "${YELLOW}${xr_div}${NC}"
+    else
+      echo -e "${BLUE}${xr_div}${NC}"
+      echo -e "${BLUE} 🛰️  [1] Xray Core  (optional) — install & route downloads${NC}"
+      echo -e "${BLUE}     Useful on blocked servers. SSH is never affected.${NC}"
+      echo -e "${BLUE}     Skip it if this server has direct internet access.${NC}"
+      echo -e "${BLUE}${xr_div}${NC}"
+    fi
+    echo ""
     echo -e "${YELLOW} [2] → ${NC}  💻 System Settings${NC}"
     echo -e "${YELLOW} [3] → ${NC}  🪞 Mirrors${NC}"
     echo -e "${YELLOW} [4] → ${NC}  🚇 Tunnels${NC}"
@@ -1374,6 +1459,27 @@ show_progress() {
 # Run a command in the background while showing a spinner + elapsed time.
 # Usage: run_loading "Message" command [args...]
 # Output of the command is captured; on failure the last lines are shown.
+# Download a URL bypassing every cache layer (CDN, proxy, local).
+# Usage: fetch_fresh <url> <output>
+fetch_fresh() {
+    local url="$1" out="$2" sep="?"
+    [[ "$url" == *"?"* ]] && sep="&"
+    local bust="ezrun_nocache=$(date +%s)-$RANDOM"
+    curl -fsSL \
+        -H 'Cache-Control: no-cache, no-store, max-age=0' \
+        -H 'Pragma: no-cache' \
+        -H 'Expires: 0' \
+        "${url}${sep}${bust}" -o "$out"
+}
+
+# Print a URL with a cache-busting query parameter.
+# Usage: fresh_url <url>
+fresh_url() {
+    local url="$1" sep="?"
+    [[ "$url" == *"?"* ]] && sep="&"
+    printf '%s%s%s' "$url" "$sep" "ezrun_nocache=$(date +%s)-$RANDOM"
+}
+
 run_loading() {
     local msg="$1"; shift
     local logf
@@ -1456,7 +1562,7 @@ install_software () {
             if ! getent hosts get.docker.com > /dev/null 2>&1; then
               echo -e "${RED}Warning: get.docker.com could not be resolved. Set DNS first (System Settings → DNS Settings).${NC}"
             fi
-            if run_loading "Downloading Docker install script" curl -fsSL https://get.docker.com -o /tmp/get-docker.sh; then
+            if run_loading "Downloading Docker install script" fetch_fresh https://get.docker.com /tmp/get-docker.sh; then
               if run_loading "Installing Docker" sh /tmp/get-docker.sh; then
                 docker -v
               else
@@ -1589,7 +1695,7 @@ install_software () {
 
 set_docker_mirror () {
   # Delegates to the shared Mirrors framework (auto-select + manual list).
-  mirror_menu "🐳 Docker Registry Mirrors" "/v2/" apply_docker_mirror "${DOCKER_MIRRORS[@]}"
+  mirror_menu "🐳 Docker Registry Mirrors" "/v2/" apply_docker_mirror docker "${DOCKER_MIRRORS[@]}"
 }
 
 # ============================================================
@@ -1791,16 +1897,75 @@ apply_docker_mirror() {
 }
 
 # Generic mirror menu for one type.
-# Usage: mirror_menu <title> <probe_path> <apply_function> "Name|URL" ...
+# Print the currently configured URL for a mirror type.
+# Usage: mirror_current <apt|npm|pip|yarn|docker>
+mirror_current() {
+  local kind="$1" url=""
+  case "$kind" in
+    apt)
+      if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+        url=$(grep -m1 '^URIs:' /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null | awk '{print $2}')
+      fi
+      if [ -z "$url" ] && [ -f /etc/apt/sources.list ]; then
+        url=$(grep -m1 '^deb ' /etc/apt/sources.list 2>/dev/null | awk '{print $2}')
+      fi
+      ;;
+    npm)
+      command -v npm > /dev/null 2>&1 && url=$(npm config get registry 2>/dev/null)
+      ;;
+    pip)
+      [ -f /etc/pip.conf ] && url=$(grep -m1 '^index-url' /etc/pip.conf 2>/dev/null | awk -F'= *' '{print $2}')
+      ;;
+    yarn)
+      command -v yarn > /dev/null 2>&1 && url=$(yarn config get registry 2>/dev/null)
+      ;;
+    docker)
+      if [ -f /etc/docker/daemon.json ]; then
+        url=$(grep -o '"registry-mirrors"[^]]*' /etc/docker/daemon.json 2>/dev/null | grep -o 'https\?://[^"]*' | head -n1)
+      fi
+      ;;
+  esac
+  echo "$url"
+}
+
+# Map a URL back to a friendly name from a candidate list.
+# Usage: mirror_name_for <url> "Name|URL" ...
+mirror_name_for() {
+  local url="$1"; shift
+  local entry
+  for entry in "$@"; do
+    if [ "${entry##*|}" = "$url" ]; then
+      echo "${entry%%|*}"
+      return
+    fi
+  done
+  echo "Custom"
+}
+
+# Usage: mirror_menu <title> <probe_path> <apply_function> <kind> "Name|URL" ...
 mirror_menu() {
   local mtitle="$1"; shift
   local probe="$1"; shift
   local apply_fn="$1"; shift
+  local kind="$1"; shift
   local -a list=("$@")
 
   while true; do
     clear
     title_box "$mtitle"
+    local cur_url cur_name
+    cur_url=$(mirror_current "$kind")
+    if [ -n "$cur_url" ]; then
+      cur_name=$(mirror_name_for "$cur_url" "${list[@]}")
+      if [ "$cur_name" = "Custom" ]; then
+        echo -e " Current  : ${YELLOW}Custom${NC} ($cur_url)"
+      else
+        echo -e " Current  : ${GREEN}$cur_name${NC} ($cur_url)"
+      fi
+    else
+      echo -e " Current  : ${NC}not configured${NC}"
+    fi
+    echo ""
     echo -e "${GREEN} [1] → ${NC} Auto Select (test all, pick fastest)"
     local i=2
     local entry
@@ -1865,11 +2030,11 @@ mirrors_menu() {
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in
-      1) mirror_menu "🪞 APT Mirrors" "/" apply_apt_mirror "${APT_MIRRORS[@]}" ;;
-      2) mirror_menu "🪞 npm Mirrors" "/" apply_npm_mirror "${NPM_MIRRORS[@]}" ;;
-      3) mirror_menu "🪞 pip Mirrors" "/simple/" apply_pip_mirror "${PIP_MIRRORS[@]}" ;;
-      4) mirror_menu "🪞 Yarn Mirrors" "/" apply_yarn_mirror "${YARN_MIRRORS[@]}" ;;
-      5) mirror_menu "🪞 Docker Mirrors" "/v2/" apply_docker_mirror "${DOCKER_MIRRORS[@]}" ;;
+      1) mirror_menu "🪞 APT Mirrors" "/" apply_apt_mirror apt "${APT_MIRRORS[@]}" ;;
+      2) mirror_menu "🪞 npm Mirrors" "/" apply_npm_mirror npm "${NPM_MIRRORS[@]}" ;;
+      3) mirror_menu "🪞 pip Mirrors" "/simple/" apply_pip_mirror pip "${PIP_MIRRORS[@]}" ;;
+      4) mirror_menu "🪞 Yarn Mirrors" "/" apply_yarn_mirror yarn "${YARN_MIRRORS[@]}" ;;
+      5) mirror_menu "🪞 Docker Mirrors" "/v2/" apply_docker_mirror docker "${DOCKER_MIRRORS[@]}" ;;
       0) break ;;
       *) echo "Wrong Choice!"; read -p "Press Enter to continue..." ;;
     esac
@@ -3103,10 +3268,54 @@ client_transport_menu () {
   done
 }
 
+# Detect which known DNS profile is currently active.
+# Prints "Name|ip1 ip2" or "Custom|ip1 ip2" or "Unknown|".
+dns_current_profile() {
+  local line=""
+
+  # Prefer the systemd-resolved drop-in we manage, then the live resolv.conf.
+  if [ -f "$DNS_DROPIN" ]; then
+    line=$(grep -m1 '^DNS=' "$DNS_DROPIN" 2>/dev/null | cut -d= -f2-)
+  fi
+  if [ -z "$line" ] && [ -r /etc/resolv.conf ]; then
+    line=$(awk '/^nameserver/{printf "%s ", $2}' /etc/resolv.conf 2>/dev/null)
+  fi
+  if [ -z "$line" ] && command -v resolvectl > /dev/null 2>&1; then
+    line=$(resolvectl dns 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | tr '\n' ' ')
+  fi
+
+  line=$(echo "$line" | tr -s ' ' | sed 's/^ //; s/ $//')
+  [ -z "$line" ] && { echo "Unknown|"; return; }
+
+  local entry name entry_ips
+  for entry in "${DNS_CANDIDATES[@]}"; do
+    name="${entry%%|*}"
+    entry_ips="${entry##*|}"
+    if [ "$line" = "$entry_ips" ]; then
+      echo "$name|$line"
+      return
+    fi
+  done
+
+  echo "Custom|$line"
+}
+
 dns_menu () {
 while true; do
     clear
     title_box "🌐 DNS Settings"
+    local cur cur_name cur_ips
+    cur=$(dns_current_profile)
+    cur_name="${cur%%|*}"
+    cur_ips="${cur##*|}"
+    if [ "$cur_name" = "Unknown" ]; then
+      echo -e " Current  : ${RED}not detected${NC}"
+    elif [ "$cur_name" = "Custom" ]; then
+      echo -e " Current  : ${YELLOW}Custom${NC} (${cur_ips})"
+    else
+      echo -e " Current  : ${GREEN}$cur_name${NC} (${cur_ips})"
+    fi
+    echo ""
     echo -e "${GREEN} [1] → ${NC} Auto Select Best DNS (Recommended)"
     echo -e "${YELLOW} [2] → ${NC} Google + Cloudflare"
     echo -e "${YELLOW} [3] → ${NC} Google"
