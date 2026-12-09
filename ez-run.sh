@@ -470,7 +470,7 @@ install_software () {
     clear
     title_box "🔴 Install software"
     echo -e "${YELLOW} [1] → ${NC} Docker"
-    echo -e "${YELLOW} [2] → ${NC} Docker (Iran)"
+    echo -e "${YELLOW} [2] → ${NC} Internal Registries (Mirrors)"
     echo -e "${YELLOW} [3] → ${NC} Haproxy"
     echo -e "${YELLOW} [4] → ${NC} Nginx"
     echo -e "${YELLOW} [5] → ${NC} Apache"
@@ -492,6 +492,7 @@ install_software () {
                 continue
               fi
         else
+            echo -e "${YELLOW}Note: If your server is inside Iran, set DNS first (System Settings → DNS Settings) to avoid download failures.${NC}"
             echo "Installing Docker..."
             if check_installed "curl"; then
               echo -e "${GREEN}Curl already installed!${NC}"
@@ -506,60 +507,7 @@ install_software () {
         ;;
       2)
         clear
-        echo -e "${BLUE}Cheking if docker is already installed...${NC}"
-        if check_installed "docker"; then
-            docker -v
-            echo -e "${GREEN}Docker already installed!${NC}"
-            read -p "Do you want to remove this software? [y/n]: " ask
-            if [[ "$ask" == "y" || "$ask" == "Y" ]]; then
-              uninstall_software "docker"
-            else
-              continue
-            fi
-        else
-          echo -e "${BLUE}Installing Docker...${NC}"
-          mv /etc/systemd/resolved.conf /etc/systemd/resolved.conf.bak
-          echo -e "${YELLOW}[BACKUP]: resolved.conf${NC}"
-          touch /etc/systemd/resolved.conf
-          echo -e "${YELLOW}[NEW]: resolved.conf${NC}"
-          echo -e "DNS=dns.403.online\nDNSOverTLS=yes" >> /etc/systemd/resolved.conf
-          echo -e "${YELLOW}[INFO]: DNS Changed.${NC}"
-
-          mv /etc/resolv.conf /etc/resolv.conf.bak
-          echo -e "${YELLOW}[BACKUP]: resolv.conf${NC}"
-          touch /etc/resolv.conf
-          echo -e "${YELLOW}[NEW]: resolv.conf${NC}"
-          echo -e "nameserver 185.51.200.2\nnameserver 178.22.122.100" > /etc/resolv.conf
-          echo -e "${YELLOW}[INFO]: Nameservers Changed.${NC}"
-          systemctl restart systemd-resolved
-          echo -e "${YELLOW}[INFO]: system-resolved restarted.${NC}"
-          if check_installed "curl"; then
-              echo -e "${GREEN}Curl already installed!${NC}"
-          else
-            echo -e "${BLUE}Installing curl...${NC}"
-            apt install curl > /dev/null
-          fi
-          curl -fsSL https://get.docker.com | sh > /dev/null &
-          show_progress $!
-          if check_installed "docker"; then
-              docker -v
-              echo -e "${GREEN}Docker installed successfully!${NC}"
-          else
-            echo -e "${RED}Docker installation failed!${NC}"
-          fi
-          rm /etc/systemd/resolved.conf
-          rm /etc/resolv.conf
-          mv /etc/systemd/resolved.conf.bak /etc/systemd/resolved.conf
-          mv /etc/resolv.conf.bak /etc/resolv.conf
-          echo -e "${YELLOW}[INFO]: Restoring DNS and Nameservers.${NC}"
-          mkdir /etc/docker
-          touch /etc/docker/daemon.json
-          echo -e "{\n  "registry-mirrors": ["https://docker.arvancloud.ir"]\n}" > /etc/docker/daemon.json
-          echo -e "${YELLOW}[INFO]: Iran registry mirrors added to daemon.json.${NC}"
-          systemctl daemon-reload
-          systemctl restart docker
-          echo -e "${GREEN}[INFO]: Finished!${NC}"
-        fi
+        set_docker_mirror
         read -p "Press Enter to conitnue..."
         ;;
       3)
@@ -677,6 +625,77 @@ install_software () {
         ;;
   esac
   done
+}
+
+set_docker_mirror () {
+  title_box "🐳 Internal Docker Registries"
+
+  # Add new registries here as: "Name|URL"
+  registries=(
+    "ArvanCloud|https://docker.arvancloud.ir"
+  )
+
+  echo -e "${YELLOW}Checking connectivity to internal registries...${NC}"
+  echo ""
+
+  best_name=""
+  best_url=""
+  best_time=""
+
+  for entry in "${registries[@]}"; do
+    name="${entry%%|*}"
+    url="${entry##*|}"
+    printf " %-14s → " "$name"
+
+    result=$(curl -o /dev/null -s -w '%{http_code} %{time_total}' --connect-timeout 5 --max-time 10 "$url/v2/" 2>/dev/null)
+    code="${result%% *}"
+    t="${result##* }"
+
+    if [[ "$code" =~ ^(200|401|403)$ && -n "$t" ]]; then
+      echo -e "${GREEN}OK${NC} (HTTP $code, ${t}s)"
+      if [[ -z "$best_time" ]] || awk "BEGIN{exit !($t < $best_time)}"; then
+        best_time="$t"
+        best_name="$name"
+        best_url="$url"
+      fi
+    else
+      echo -e "${RED}FAILED${NC}"
+    fi
+  done
+
+  echo ""
+  if [[ -z "$best_url" ]]; then
+    echo -e "${RED}No reachable registry found. Nothing changed.${NC}"
+    return 1
+  fi
+
+  echo -e "${GREEN}Best registry: $best_name ($best_url) - ${best_time}s${NC}"
+
+  if ! check_installed "docker"; then
+    echo -e "${RED}Docker is not installed. Install Docker first.${NC}"
+    return 1
+  fi
+
+  sudo mkdir -p /etc/docker
+  if [[ -f /etc/docker/daemon.json ]]; then
+    sudo cp /etc/docker/daemon.json /etc/docker/daemon.json.bak
+    echo -e "${YELLOW}[BACKUP]: /etc/docker/daemon.json${NC}"
+  fi
+
+  if check_installed "jq" && [[ -f /etc/docker/daemon.json ]]; then
+    sudo jq --arg m "$best_url" '.["registry-mirrors"] = [$m]' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp > /dev/null \
+      && sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
+  else
+    if [[ -f /etc/docker/daemon.json ]]; then
+      echo -e "${YELLOW}Warning: jq not installed, existing daemon.json will be replaced (backup kept).${NC}"
+    fi
+    printf '{\n  "registry-mirrors": ["%s"]\n}\n' "$best_url" | sudo tee /etc/docker/daemon.json > /dev/null
+  fi
+
+  echo -e "${YELLOW}[INFO]: Registry mirror set to $best_name.${NC}"
+  sudo systemctl daemon-reload
+  sudo systemctl restart docker
+  echo -e "${GREEN}Docker restarted with the new registry mirror.${NC}"
 }
 
 tunnels_menu () {
@@ -888,6 +907,40 @@ changeDNS() {
     echo -e "${GREEN}Cloudflare Chosen.${NC}"
     echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
   fi
+  if [ "$rec" = "online403" ]; then
+    sudo chattr -i /etc/resolv.conf &> /dev/null
+    printf "nameserver 194.5.205.205\nnameserver 23.239.26.16\n" | sudo tee /etc/resolv.conf > /dev/null
+    sudo chattr +i /etc/resolv.conf &> /dev/null
+    echo -e "${GREEN}Online 403 Chosen.${NC}"
+    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
+  fi
+  if [ "$rec" = "radargame" ]; then
+    sudo chattr -i /etc/resolv.conf &> /dev/null
+    printf "nameserver 10.202.10.10\nnameserver 10.202.10.11\n" | sudo tee /etc/resolv.conf > /dev/null
+    sudo chattr +i /etc/resolv.conf &> /dev/null
+    echo -e "${GREEN}Radar Game Chosen.${NC}"
+    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
+  fi
+  if [ "$rec" = "begzar" ]; then
+    sudo chattr -i /etc/resolv.conf &> /dev/null
+    printf "nameserver 185.55.226.26\nnameserver 185.55.226.25\n" | sudo tee /etc/resolv.conf > /dev/null
+    sudo chattr +i /etc/resolv.conf &> /dev/null
+    echo -e "${GREEN}Begzar Chosen.${NC}"
+    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
+  fi
+  if [ "$rec" = "pishgaman" ]; then
+    sudo chattr -i /etc/resolv.conf &> /dev/null
+    printf "nameserver 5.202.100.100\nnameserver 5.202.100.101\n" | sudo tee /etc/resolv.conf > /dev/null
+    sudo chattr +i /etc/resolv.conf &> /dev/null
+    echo -e "${GREEN}Pishgaman Chosen.${NC}"
+    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
+  fi
+}
+
+unlock_resolv() {
+  sudo chattr -i /etc/resolv.conf &> /dev/null
+  echo -e "${GREEN}resolv.conf is now unlocked. You can edit it manually.${NC}"
+  echo -e "${YELLOW}Note: run 'sudo chattr +i /etc/resolv.conf' to lock it again.${NC}"
 }
 
 setHostname() {
@@ -1675,10 +1728,15 @@ while true; do
     echo -e "${YELLOW} [2] → ${NC} Google"
     echo -e "${YELLOW} [3] → ${NC} Cloudflare"
     echo -e "${YELLOW} [4] → ${NC} Shecan"
+    echo -e "${YELLOW} [5] → ${NC} Online 403"
+    echo -e "${YELLOW} [6] → ${NC} Radar Game"
+    echo -e "${YELLOW} [7] → ${NC} Begzar"
+    echo -e "${YELLOW} [8] → ${NC} Pishgaman"
+    echo -e "${YELLOW} [9] → ${NC} Unlock resolv.conf (Manual Edit)"
     footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
-    case $item in 
+    case $item in
       1)
         changeDNS googlecf
         read -p "Press Enter to continue..."
@@ -1693,6 +1751,26 @@ while true; do
         ;;
       4)
         changeDNS shecan
+        read -p "Press Enter to continue..."
+        ;;
+      5)
+        changeDNS online403
+        read -p "Press Enter to continue..."
+        ;;
+      6)
+        changeDNS radargame
+        read -p "Press Enter to continue..."
+        ;;
+      7)
+        changeDNS begzar
+        read -p "Press Enter to continue..."
+        ;;
+      8)
+        changeDNS pishgaman
+        read -p "Press Enter to continue..."
+        ;;
+      9)
+        unlock_resolv
         read -p "Press Enter to continue..."
         ;;
       0)
