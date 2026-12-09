@@ -3,7 +3,14 @@
  
  #### 💻 Copy and Run...
  ~~~
- curl -fsSL https://raw.githubusercontent.com/sirpasha/ez-run/main/ez-run.sh -o ez-run.sh
+ sudo bash -c "$(curl -sL https://raw.githubusercontent.com/sirpasha/ez-run/refs/heads/master/ez-run.sh)"
+ ~~~
+
+Or download it first, then run:
+ ~~~
+ curl -fsSL https://raw.githubusercontent.com/sirpasha/ez-run/refs/heads/master/ez-run.sh -o ez-run.sh
+ chmod +x ez-run.sh
+ sudo ./ez-run.sh
  ~~~
 
 #### 🌐 If GitHub is blocked (Iran servers)
@@ -11,12 +18,12 @@ Use one of these mirrors to download the script:
 
 **ghproxy**
 ~~~
-curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/sirpasha/ez-run/main/ez-run.sh -o ez-run.sh
+ sudo bash -c "$(curl -sL https://ghproxy.net/https://raw.githubusercontent.com/sirpasha/ez-run/refs/heads/master/ez-run.sh)"
 ~~~
 
 **gitmirror**
 ~~~
-curl -fsSL https://raw.gitmirror.com/sirpasha/ez-run/main/ez-run.sh -o ez-run.sh
+ sudo bash -c "$(curl -sL https://raw.gitmirror.com/sirpasha/ez-run/refs/heads/master/ez-run.sh)"
 ~~~
 
 #### ☑️ To-Do
