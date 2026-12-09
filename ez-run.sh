@@ -50,31 +50,36 @@ main_menu () {
     clear
     title_box "🚀 Main Menu"
     echo -e "${YELLOW} [1] → ${NC}  💻 System Settings${NC}"
-    echo -e "${YELLOW} [2] → ${NC}  🚇 Tunnels${NC}"
-    echo -e "${YELLOW} [3] → ${NC}  🚇 Reverse Tunnels${NC}"
-    echo -e "${YELLOW} [4] → ${NC}  📅 Panels${NC}"
-    echo -e "${YELLOW} [5] → ${NC}  🧱 Firewall & Security [Coming soon!]${NC}"
+    echo -e "${YELLOW} [2] → ${NC}  🪞 Mirrors${NC}"
+    echo -e "${YELLOW} [3] → ${NC}  🚇 Tunnels${NC}"
+    echo -e "${YELLOW} [4] → ${NC}  🚇 Reverse Tunnels${NC}"
+    echo -e "${YELLOW} [5] → ${NC}  📅 Panels${NC}"
+    echo -e "${YELLOW} [6] → ${NC}  🧱 Firewall & Security [Coming soon!]${NC}"
     footer_box
     echo -e "${RED} [0] →   Exit${NC}"
     read -p "Select an Item: " item
-    case $item in 
+    case $item in
       1)
         clear
         system_settings
         ;;
       2)
-      clear
-        tunnels_menu
+        clear
+        mirrors_menu
         ;;
       3)
       clear
-        reverse_tunnels_menu
+        tunnels_menu
         ;;
       4)
+      clear
+        reverse_tunnels_menu
+        ;;
+      5)
         clear
         panels_menu
         ;;
-      5)
+      6)
         clear
         echo -e "Coming soon...!"
         read -p "Press Enter to continue..."
@@ -653,7 +658,7 @@ ipv6_set() {
   } | sudo tee -a "$conf" > /dev/null
 
   # Apply immediately without reboot.
-  sudo sysctl -w net.ipv6.conf.all.disable_ipv6=$value > /dev/null
+  run_loading "Applying IPv6 setting" sudo sysctl -w net.ipv6.conf.all.disable_ipv6=$value
   sudo sysctl -w net.ipv6.conf.default.disable_ipv6=$value > /dev/null
 
   if [ "$state" = "disable" ]; then
@@ -740,8 +745,8 @@ uninstall_software() {
     sudo systemctl stop "$pkg" 2>/dev/null
     sudo systemctl disable "$pkg" 2>/dev/null
     
-    sudo apt-get purge --auto-remove "$pkg" -y
-    sudo apt-get autoremove -y
+    run_loading "Purging $pkg" sudo apt-get purge --auto-remove "$pkg" -y
+    run_loading "Cleaning up" sudo apt-get autoremove -y
     sudo apt-get clean
     
     hash -r
@@ -783,6 +788,48 @@ show_progress() {
     printf ' \r'
 }
 
+# Run a command in the background while showing a spinner + elapsed time.
+# Usage: run_loading "Message" command [args...]
+# Output of the command is captured; on failure the last lines are shown.
+run_loading() {
+    local msg="$1"; shift
+    local logf
+    logf=$(mktemp 2>/dev/null || echo "/tmp/ezrun-loading.$$")
+
+    # Non-interactive so apt/debconf never blocks waiting for a TTY.
+    DEBIAN_FRONTEND=noninteractive "$@" > "$logf" 2>&1 &
+    local pid=$!
+    local spinstr='|/-\'
+    local idx=0 start now
+    start=$(date +%s)
+
+    while kill -0 "$pid" 2>/dev/null; do
+        now=$(date +%s)
+        printf "\r${BLUE}[%s]${NC} %s ... %ss " "${spinstr:idx%4:1}" "$msg" "$((now - start))"
+        sleep 0.1
+        ((idx++))
+    done
+
+    wait "$pid"
+    local rc=$?
+    now=$(date +%s)
+    printf "\r\033[K"
+
+    if [ "$rc" -eq 0 ]; then
+        echo -e "${GREEN}[✔]${NC} $msg ${GREEN}done${NC} ($((now - start))s)"
+    else
+        echo -e "${RED}[✖]${NC} $msg ${RED}failed${NC} ($((now - start))s)"
+        if [ -s "$logf" ]; then
+            echo -e "${YELLOW}--- last output ---${NC}"
+            tail -n 15 "$logf"
+            echo -e "${YELLOW}-------------------${NC}"
+        fi
+    fi
+
+    rm -f "$logf" 2>/dev/null
+    return "$rc"
+}
+
 install_software () {
     while true; do
     clear
@@ -815,16 +862,18 @@ install_software () {
             if check_installed "curl"; then
               echo -e "${GREEN}Curl already installed!${NC}"
             else
-              echo -e "${BLUE}Installing curl...${NC}"
-              apt install curl > /dev/null
+              run_loading "Installing curl" apt install curl -y
             fi
             if ! getent hosts get.docker.com > /dev/null 2>&1; then
               echo -e "${RED}Warning: get.docker.com could not be resolved. Set DNS first (System Settings → DNS Settings).${NC}"
             fi
-            if curl -fsSL https://get.docker.com -o /tmp/get-docker.sh; then
-              sh /tmp/get-docker.sh > /dev/null
+            if run_loading "Downloading Docker install script" curl -fsSL https://get.docker.com -o /tmp/get-docker.sh; then
+              if run_loading "Installing Docker" sh /tmp/get-docker.sh; then
+                docker -v
+              else
+                echo -e "${RED}Docker installation failed. See the output above.${NC}"
+              fi
               rm -f /tmp/get-docker.sh
-              docker -v
             else
               rm -f /tmp/get-docker.sh
               echo -e "${RED}Failed to download the Docker install script (HTTP 403 / blocked).${NC}"
@@ -849,8 +898,7 @@ install_software () {
             continue
           fi
       else
-        echo -e "${BLUE}Installing Haproxy...${NC}"
-        apt install haproxy -y > /dev/null
+        run_loading "Installing Haproxy" apt install haproxy -y
         haproxy -v
         read -p "Press Enter to continue..."
       fi
@@ -866,8 +914,7 @@ install_software () {
             continue
           fi
       else
-        echo -e "${BLUE}Installing nginx...${NC}"
-        apt install nginx -y > /dev/null
+        run_loading "Installing nginx" apt install nginx -y
         nginx -v
       fi
       read -p "Press Enter to continue..."
@@ -884,8 +931,7 @@ install_software () {
             continue
           fi
       else
-        echo -e "${BLUE}Installing apache2...${NC}"
-        apt install apache2 -y > /dev/null
+        run_loading "Installing apache2" apt install apache2 -y
         apache2 -v
       fi
       read -p "Press Enter to continue..."
@@ -902,8 +948,7 @@ install_software () {
             continue
           fi
       else
-        echo -e "${BLUE}Installing ufw...${NC}"
-        apt install ufw -y > /dev/null
+        run_loading "Installing ufw" apt install ufw -y
         ufw --version
       fi
       read -p "Press Enter to continue..."
@@ -920,8 +965,7 @@ install_software () {
             continue
           fi
       else
-        echo -e "${BLUE}Installing jq...${NC}"
-        apt install jq -y > /dev/null
+        run_loading "Installing jq" apt install jq -y
         jq --version
       fi
       read -p "Press Enter to continue..."
@@ -938,8 +982,7 @@ install_software () {
             continue
           fi
       else
-        echo -e "${BLUE}Installing netplan...${NC}"
-        apt install netplan.io -y > /dev/null
+        run_loading "Installing netplan" apt install netplan.io -y
         netplan --version > /dev/null
       fi
       read -p "Press Enter to continue..."
@@ -956,74 +999,292 @@ install_software () {
 }
 
 set_docker_mirror () {
-  title_box "🐳 Internal Docker Registries"
+  # Delegates to the shared Mirrors framework (auto-select + manual list).
+  mirror_menu "🐳 Docker Registry Mirrors" "/v2/" apply_docker_mirror "${DOCKER_MIRRORS[@]}"
+}
 
-  # Add new registries here as: "Name|URL"
-  registries=(
-    "ArvanCloud|https://docker.arvancloud.ir"
-  )
+# ============================================================
+#  MIRRORS
+#  Each mirror type has a list of "Name|URL" candidates.
+#  Add new providers (Liara, Kargadan, Arvan, ...) to the arrays.
+# ============================================================
 
-  echo -e "${YELLOW}Checking connectivity to internal registries...${NC}"
-  echo ""
+# --- Ubuntu / Debian APT ---
+APT_MIRRORS=(
+  "Official|http://archive.ubuntu.com/ubuntu"
+  "ArvanCloud|https://mirror.arvancloud.ir/ubuntu"
+  "Liara|https://mirror.liara.ir/ubuntu"
+  "Kargadan|https://mirror.kargadan.com/ubuntu"
+)
 
-  best_name=""
-  best_url=""
-  best_time=""
+# --- npm ---
+NPM_MIRRORS=(
+  "Official|https://registry.npmjs.org"
+  "ArvanCloud|https://npm.arvancloud.ir"
+  "Liara|https://npm.liara.ir"
+  "Kargadan|https://npm.kargadan.com"
+)
 
-  for entry in "${registries[@]}"; do
+# --- pip / PyPI ---
+PIP_MIRRORS=(
+  "Official|https://pypi.org/simple"
+  "ArvanCloud|https://pypi.arvancloud.ir/simple"
+  "Liara|https://pypi.liara.ir/simple"
+  "Kargadan|https://pypi.kargadan.com/simple"
+)
+
+# --- Yarn ---
+YARN_MIRRORS=(
+  "Official|https://registry.yarnpkg.com"
+  "ArvanCloud|https://npm.arvancloud.ir"
+  "Liara|https://npm.liara.ir"
+  "Kargadan|https://npm.kargadan.com"
+)
+
+# --- Docker registry ---
+DOCKER_MIRRORS=(
+  "ArvanCloud|https://docker.arvancloud.ir"
+  "Liara|https://docker.liara.ir"
+  "Kargadan|https://docker.kargadan.com"
+)
+
+# Test a mirror URL. Returns latency in seconds on success, empty on failure.
+# Usage: mirror_test <url> [probe_path]
+mirror_test() {
+  local url="$1"
+  local probe="${2:-/}"
+  local result code t
+  result=$(curl -o /dev/null -s -w '%{http_code} %{time_total}' \
+    --connect-timeout 5 --max-time 10 "${url}${probe}" 2>/dev/null)
+  code="${result%% *}"
+  t="${result##* }"
+  if [[ "$code" =~ ^(200|301|302|401|403)$ && -n "$t" ]]; then
+    echo "$t"
+  fi
+}
+
+# Pick the fastest reachable mirror from a list.
+# Usage: mirror_pick <probe_path> "Name|URL" ...
+# Sets globals: MIRROR_BEST_NAME, MIRROR_BEST_URL, MIRROR_BEST_TIME
+mirror_pick() {
+  local probe="$1"; shift
+  MIRROR_BEST_NAME=""
+  MIRROR_BEST_URL=""
+  MIRROR_BEST_TIME=""
+
+  local entry name url t
+  for entry in "$@"; do
     name="${entry%%|*}"
     url="${entry##*|}"
     printf " %-14s → " "$name"
-
-    result=$(curl -o /dev/null -s -w '%{http_code} %{time_total}' --connect-timeout 5 --max-time 10 "$url/v2/" 2>/dev/null)
-    code="${result%% *}"
-    t="${result##* }"
-
-    if [[ "$code" =~ ^(200|401|403)$ && -n "$t" ]]; then
-      echo -e "${GREEN}OK${NC} (HTTP $code, ${t}s)"
-      if [[ -z "$best_time" ]] || awk "BEGIN{exit !($t < $best_time)}"; then
-        best_time="$t"
-        best_name="$name"
-        best_url="$url"
+    t=$(mirror_test "$url" "$probe")
+    if [ -n "$t" ]; then
+      echo -e "${GREEN}OK${NC} (${t}s)"
+      if [[ -z "$MIRROR_BEST_TIME" ]] || awk "BEGIN{exit !($t < $MIRROR_BEST_TIME)}"; then
+        MIRROR_BEST_TIME="$t"
+        MIRROR_BEST_NAME="$name"
+        MIRROR_BEST_URL="$url"
       fi
     else
       echo -e "${RED}FAILED${NC}"
     fi
   done
 
-  echo ""
-  if [[ -z "$best_url" ]]; then
-    echo -e "${RED}No reachable registry found. Nothing changed.${NC}"
-    return 1
+  [ -n "$MIRROR_BEST_URL" ]
+}
+
+# --- APT ---
+apply_apt_mirror() {
+  local url="$1"
+  local codename distro_id
+  codename=$(. /etc/os-release 2>/dev/null; echo "${VERSION_CODENAME:-stable}")
+  distro_id=$(. /etc/os-release 2>/dev/null; echo "${ID:-ubuntu}")
+
+  # Back up whatever exists before touching it.
+  [ -f /etc/apt/sources.list ] && sudo cp -a /etc/apt/sources.list "/etc/apt/sources.list.ezrun.bak" 2>/dev/null
+  if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+    sudo cp -a /etc/apt/sources.list.d/ubuntu.sources "/etc/apt/sources.list.d/ubuntu.sources.ezrun.bak" 2>/dev/null
+  fi
+  if [ -f /etc/apt/sources.list.d/debian.sources ]; then
+    sudo cp -a /etc/apt/sources.list.d/debian.sources "/etc/apt/sources.list.d/debian.sources.ezrun.bak" 2>/dev/null
   fi
 
-  echo -e "${GREEN}Best registry: $best_name ($best_url) - ${best_time}s${NC}"
+  if [ "$distro_id" = "ubuntu" ] && [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+    # Ubuntu 24.04+ deb822 format
+    sudo tee /etc/apt/sources.list.d/ubuntu.sources > /dev/null <<EOF
+Types: deb
+URIs: $url
+Suites: $codename $codename-updates $codename-backports
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 
+Types: deb
+URIs: $url
+Suites: $codename-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
+  elif [ "$distro_id" = "debian" ]; then
+    sudo tee /etc/apt/sources.list > /dev/null <<EOF
+deb $url $codename main contrib non-free non-free-firmware
+deb $url $codename-updates main contrib non-free non-free-firmware
+deb $url $codename-backports main contrib non-free non-free-firmware
+deb $url ${codename}-security main contrib non-free non-free-firmware
+EOF
+  else
+    sudo tee /etc/apt/sources.list > /dev/null <<EOF
+deb $url $codename main restricted universe multiverse
+deb $url $codename-updates main restricted universe multiverse
+deb $url $codename-backports main restricted universe multiverse
+deb $url $codename-security main restricted universe multiverse
+EOF
+  fi
+
+  echo -e "${YELLOW}[INFO]: APT mirror set to $url ($distro_id/$codename).${NC}"
+  run_loading "Refreshing APT index" sudo apt update
+}
+
+# --- npm ---
+apply_npm_mirror() {
+  local url="$1"
+  if ! command -v npm > /dev/null 2>&1; then
+    echo -e "${RED}npm is not installed. Install Node.js/npm first.${NC}"
+    return 1
+  fi
+  npm config set registry "$url"
+  echo -e "${GREEN}npm registry set to $url${NC}"
+  echo -e "${YELLOW}Current: $(npm config get registry)${NC}"
+}
+
+# --- pip ---
+apply_pip_mirror() {
+  local url="$1"
+  sudo mkdir -p /etc/pip
+  sudo tee /etc/pip.conf > /dev/null <<EOF
+[global]
+index-url = $url
+trusted-host = $(echo "$url" | awk -F/ '{print $3}')
+EOF
+  echo -e "${GREEN}pip index set to $url (/etc/pip.conf)${NC}"
+}
+
+# --- yarn ---
+apply_yarn_mirror() {
+  local url="$1"
+  if ! command -v yarn > /dev/null 2>&1; then
+    echo -e "${RED}yarn is not installed. Install yarn first.${NC}"
+    return 1
+  fi
+  yarn config set registry "$url"
+  echo -e "${GREEN}yarn registry set to $url${NC}"
+}
+
+# --- docker ---
+apply_docker_mirror() {
+  local url="$1"
   if ! check_installed "docker"; then
     echo -e "${RED}Docker is not installed. Install Docker first.${NC}"
     return 1
   fi
-
   sudo mkdir -p /etc/docker
   if [[ -f /etc/docker/daemon.json ]]; then
     sudo cp /etc/docker/daemon.json /etc/docker/daemon.json.bak
     echo -e "${YELLOW}[BACKUP]: /etc/docker/daemon.json${NC}"
   fi
-
   if check_installed "jq" && [[ -f /etc/docker/daemon.json ]]; then
-    sudo jq --arg m "$best_url" '.["registry-mirrors"] = [$m]' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp > /dev/null \
+    sudo jq --arg m "$url" '.["registry-mirrors"] = [$m]' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp > /dev/null \
       && sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
   else
-    if [[ -f /etc/docker/daemon.json ]]; then
-      echo -e "${YELLOW}Warning: jq not installed, existing daemon.json will be replaced (backup kept).${NC}"
-    fi
-    printf '{\n  "registry-mirrors": ["%s"]\n}\n' "$best_url" | sudo tee /etc/docker/daemon.json > /dev/null
+    printf '{\n  "registry-mirrors": ["%s"]\n}\n' "$url" | sudo tee /etc/docker/daemon.json > /dev/null
   fi
+  run_loading "Restarting Docker" sudo systemctl restart docker
+  echo -e "${GREEN}Docker registry mirror set to $url${NC}"
+}
 
-  echo -e "${YELLOW}[INFO]: Registry mirror set to $best_name.${NC}"
-  sudo systemctl daemon-reload
-  sudo systemctl restart docker
-  echo -e "${GREEN}Docker restarted with the new registry mirror.${NC}"
+# Generic mirror menu for one type.
+# Usage: mirror_menu <title> <probe_path> <apply_function> "Name|URL" ...
+mirror_menu() {
+  local mtitle="$1"; shift
+  local probe="$1"; shift
+  local apply_fn="$1"; shift
+  local -a list=("$@")
+
+  while true; do
+    clear
+    title_box "$mtitle"
+    echo -e "${GREEN} [1] → ${NC} Auto Select (test all, pick fastest)"
+    local i=2
+    local entry
+    for entry in "${list[@]}"; do
+      echo -e "${YELLOW} [$i] → ${NC} ${entry%%|*}"
+      ((i++))
+    done
+    footer_box
+    echo -e "${RED} [0] →   Previous Menu${NC}"
+    read -p "Select an Item: " choice
+
+    case "$choice" in
+      1)
+        echo ""
+        echo -e "${YELLOW}Testing mirrors...${NC}"
+        if mirror_pick "$probe" "${list[@]}"; then
+          echo ""
+          echo -e "${GREEN}Fastest: $MIRROR_BEST_NAME ($MIRROR_BEST_URL) - ${MIRROR_BEST_TIME}s${NC}"
+          read -p "Apply $MIRROR_BEST_NAME? [Y/n]: " ans
+          if [[ "$ans" != "n" && "$ans" != "N" ]]; then
+            "$apply_fn" "$MIRROR_BEST_URL"
+          else
+            echo -e "${YELLOW}Cancelled.${NC}"
+          fi
+        else
+          echo -e "${RED}No reachable mirror found. Nothing changed.${NC}"
+        fi
+        read -p "Press Enter to continue..."
+        ;;
+      0)
+        break
+        ;;
+      *)
+        if [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 2 ] && [ "$choice" -le "${#list[@]}" ]; then
+          local idx=$((choice - 2))
+          local sel="${list[$idx]}"
+          local sname="${sel%%|*}"
+          local surl="${sel##*|}"
+          echo ""
+          echo -e "${YELLOW}Selected: $sname ($surl)${NC}"
+          "$apply_fn" "$surl"
+          read -p "Press Enter to continue..."
+        else
+          echo "Wrong Choice!"
+          read -p "Press Enter to continue..."
+        fi
+        ;;
+    esac
+  done
+}
+
+mirrors_menu() {
+  while true; do
+    clear
+    title_box "🪞 Mirrors"
+    echo -e "${YELLOW} [1] → ${NC} Ubuntu / Debian APT"
+    echo -e "${YELLOW} [2] → ${NC} npm"
+    echo -e "${YELLOW} [3] → ${NC} pip / PyPI"
+    echo -e "${YELLOW} [4] → ${NC} Yarn"
+    echo -e "${YELLOW} [5] → ${NC} Docker Registry"
+    footer_box
+    echo -e "${RED} [0] →   Previous Menu${NC}"
+    read -p "Select an Item: " item
+    case $item in
+      1) mirror_menu "🪞 APT Mirrors" "/" apply_apt_mirror "${APT_MIRRORS[@]}" ;;
+      2) mirror_menu "🪞 npm Mirrors" "/" apply_npm_mirror "${NPM_MIRRORS[@]}" ;;
+      3) mirror_menu "🪞 pip Mirrors" "/simple/" apply_pip_mirror "${PIP_MIRRORS[@]}" ;;
+      4) mirror_menu "🪞 Yarn Mirrors" "/" apply_yarn_mirror "${YARN_MIRRORS[@]}" ;;
+      5) mirror_menu "🪞 Docker Mirrors" "/v2/" apply_docker_mirror "${DOCKER_MIRRORS[@]}" ;;
+      0) break ;;
+      *) echo "Wrong Choice!"; read -p "Press Enter to continue..." ;;
+    esac
+  done
 }
 
 tunnels_menu () {
@@ -1133,16 +1394,13 @@ backhaul_menu () {
 
 update_system() {
   clear
-  echo -e "${YELLOW}Running apt update...${NC}"
-  echo -e "${YELLOW}Please wait...${NC}"
-  apt update &> /dev/null
+  run_loading "Running apt update" apt update
   echo -e "${GREEN}Completed successfully.${NC}"
 }
 
 upgrade_system() {
-  echo -e "${YELLOW}Running apt update && apt upgrade ...${NC}"
-  echo -e "${YELLOW}Please wait...${NC}"
-  apt update && apt upgrade -y &> /dev/null
+  run_loading "Running apt update" apt update || return 1
+  run_loading "Running apt upgrade" apt upgrade -y
   echo -e "${GREEN}Completed successfully.${NC}"
 }
 
@@ -1491,15 +1749,13 @@ setHostname() {
 }
 
 install_certbot() {
-  echo -e "Installing/Updating Certbot..."
-  sudo apt install certbot -y &> /dev/null
+  run_loading "Installing/Updating Certbot" sudo apt install certbot -y
   echo -e "${GREEN}Certbot installed successfully!${NC}"
 }
 getCert () {
   clear
   read -p "Enter your domain name (no wildcards):" domain
-  echo -e "${YELLOW}Getting Certificate...${NC}"
-  sudo certbot certonly --agree-tos --no-eff-email --email no-reply@$domain --standalone -d $domain > /dev/null
+  run_loading "Requesting certificate for $domain" sudo certbot certonly --agree-tos --no-eff-email --email no-reply@$domain --standalone -d $domain
 }
 
 backhaul_install () {
@@ -1509,11 +1765,8 @@ backhaul_install () {
   VERSION=$(curl -s https://api.github.com/repos/Musixal/Backhaul/releases/latest | grep -oP '"tag_name": "\K(.*)(?=")')
   echo -e "${BLUE}Backhaul Latest Version: ${YELLOW}$VERSION${NC}"
   LINK=https://github.com/Musixal/Backhaul/releases/download/$VERSION/backhaul_linux_$ARCH.tar.gz
-  echo -e "${BLUE}Downloading Backhaul...${NC}"
-  wget "$LINK" -O "backhaul.tar.gz" &> /dev/null
-  echo -e "${BLUE}Backhaul Downloaded!${NC}"
-  tar -zxvf backhaul.tar.gz &> /dev/null
-  echo -e "${BLUE}Backhaul Extracted!${NC}"
+  run_loading "Downloading Backhaul $VERSION" wget "$LINK" -O "backhaul.tar.gz"
+  run_loading "Extracting Backhaul" tar -zxf backhaul.tar.gz
   chmod +x backhaul && mv backhaul /usr/local/bin/backhaul &> /dev/null
   echo -e "${BLUE}Binary Created!${NC}"
   mkdir -p /etc/backhaul

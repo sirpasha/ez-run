@@ -27,6 +27,15 @@ Use one of these mirrors to download the script:
 ~~~
 
 #### ☑️ To-Do
++ Main Menu
+   - [x] Loading indicator (spinner + elapsed time) for all internal operations
++ Mirrors
+   - [x] Auto Select (tests every mirror, picks the fastest)
+   - [x] Ubuntu / Debian APT (Official, ArvanCloud, Liara, Kargadan)
+   - [x] npm (Official, ArvanCloud, Liara, Kargadan)
+   - [x] pip / PyPI (Official, ArvanCloud, Liara, Kargadan)
+   - [x] Yarn (Official, ArvanCloud, Liara, Kargadan)
+   - [x] Docker Registry (ArvanCloud, Liara, Kargadan)
 + System Settings
    - [x] Update/Upgrade
    - [x] DNS Settings
@@ -48,7 +57,7 @@ Use one of these mirrors to download the script:
    - [x] Certificate Management
    - [x] Network Information
    - [x] Software Installation [docker, haproxy, nginx, apache, ufw, jq, netplan]
-      - [x] Internal Docker Registries (auto-picks fastest mirror, currently ArvanCloud)
+      - [x] Internal Docker Registries (auto-picks fastest mirror)
    - [x] IPv6 Settings (enable/disable via sysctl.conf + connectivity ping test)
 + Tunnels
    - [ ] 6TO4 using rc.local
