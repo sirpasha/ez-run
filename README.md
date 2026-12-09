@@ -30,6 +30,7 @@ Use one of these mirrors to download the script:
 + System Settings
    - [x] Update/Upgrade
    - [x] DNS Settings
+      - [x] Auto Select Best DNS (tests every DNS against Docker registries, measures speed, recommends the fastest)
       - [x] Google + Cloudflare
       - [x] Google
       - [x] Cloudflare
@@ -38,6 +39,7 @@ Use one of these mirrors to download the script:
       - [x] Radar Game
       - [x] Begzar
       - [x] Pishgaman
+      - [x] Kargadan
       - [x] Unlock resolv.conf (manual edit)
       - [x] Auto restart resolver + flush cache + DNS verification
    - [x] Hostname Settings

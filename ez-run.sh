@@ -1283,6 +1283,158 @@ verify_dns() {
   fi
 }
 
+# "Name|ip1 ip2" — used by the auto-selector.
+DNS_CANDIDATES=(
+  "Google + Cloudflare|8.8.8.8 1.1.1.1"
+  "Google|8.8.8.8 8.8.4.4"
+  "Cloudflare|1.1.1.1 1.0.0.1"
+  "Shecan|185.51.200.2 178.22.122.100"
+  "Online 403|194.5.205.205 23.239.26.16"
+  "Radar Game|10.202.10.10 10.202.10.11"
+  "Begzar|185.55.226.26 185.55.226.25"
+  "Pishgaman|5.202.100.100 5.202.100.101"
+  "Kargadan|194.59.215.59 91.186.193.186"
+)
+
+# Write the DNS config only. No verification, no rollback, no output.
+dns_write_config() {
+  local servers=("$@")
+  if [ -L /etc/resolv.conf ] && systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved\.service'; then
+    sudo mkdir -p /etc/systemd/resolved.conf.d
+    {
+      echo "[Resolve]"
+      echo "DNS=${servers[*]}"
+      echo "FallbackDNS=1.1.1.1 8.8.8.8"
+      echo "DNSStubListener=yes"
+    } | sudo tee "$DNS_DROPIN" > /dev/null
+    sudo systemctl restart systemd-resolved &> /dev/null
+    command -v resolvectl > /dev/null && sudo resolvectl flush-caches &> /dev/null
+  else
+    sudo chattr -i /etc/resolv.conf &> /dev/null
+    {
+      for s in "${servers[@]}"; do
+        echo "nameserver $s"
+      done
+      echo "options timeout:2 attempts:2"
+    } | sudo tee /etc/resolv.conf > /dev/null
+  fi
+}
+
+# Returns a score in milliseconds (lower is better) or 999999 on failure.
+dns_measure() {
+  local total=0
+  local host start end elapsed
+
+  for host in registry-1.docker.io docker.arvancloud.ir; do
+    start=$(date +%s%N)
+    if ! timeout 6 getent hosts "$host" > /dev/null 2>&1; then
+      echo 999999
+      return
+    fi
+    end=$(date +%s%N)
+    elapsed=$(( (end - start) / 1000000 ))
+    total=$(( total + elapsed ))
+  done
+
+  # Real-world check: can we actually open a TLS connection to the registry?
+  start=$(date +%s%N)
+  if ! timeout 6 bash -c 'cat < /dev/null > /dev/tcp/registry-1.docker.io/443' 2>/dev/null; then
+    echo 999999
+    return
+  fi
+  end=$(date +%s%N)
+  total=$(( total + (end - start) / 1000000 ))
+
+  echo "$total"
+}
+
+# Restore the DNS state saved by dns_auto_select. Safe to call more than once.
+dns_auto_restore() {
+  sudo rm -f "$DNS_DROPIN"
+  if [ -f "${DNS_DROPIN}.test.bak" ]; then
+    sudo mv "${DNS_DROPIN}.test.bak" "$DNS_DROPIN" &> /dev/null
+  fi
+  if [ -f "${DNS_BACKUP}.test" ]; then
+    sudo chattr -i /etc/resolv.conf &> /dev/null
+    if [ -L /etc/resolv.conf ]; then
+      sudo tee /etc/resolv.conf < "${DNS_BACKUP}.test" > /dev/null 2>&1
+    else
+      sudo cp -a "${DNS_BACKUP}.test" /etc/resolv.conf &> /dev/null
+    fi
+    sudo rm -f "${DNS_BACKUP}.test" &> /dev/null
+  fi
+  sudo systemctl restart systemd-resolved &> /dev/null
+  command -v resolvectl > /dev/null && sudo resolvectl flush-caches &> /dev/null
+}
+
+dns_auto_select() {
+  clear
+  title_box "🎯 Auto Select Best DNS"
+
+  echo -e "${YELLOW}Each DNS will be applied, tested against Docker registries, then removed.${NC}"
+  echo -e "${YELLOW}This takes about a minute. Your current DNS is restored at the end.${NC}"
+  echo ""
+
+  # Remember the current state so we can restore it after testing.
+  if [ -f "$DNS_DROPIN" ]; then
+    sudo cp -a "$DNS_DROPIN" "${DNS_DROPIN}.test.bak" &> /dev/null
+  fi
+  # Always snapshot the effective resolv.conf content (follows symlinks),
+  # so we can restore it even when it is a symlink to a non-systemd target.
+  if [ -r /etc/resolv.conf ]; then
+    sudo cp -L /etc/resolv.conf "${DNS_BACKUP}.test" &> /dev/null
+  fi
+
+  # If the user interrupts the test, put the previous DNS back immediately.
+  trap 'echo ""; echo -e "${YELLOW}Interrupted. Restoring previous DNS...${NC}"; dns_auto_restore; trap - INT TERM; return 130' INT TERM
+
+  local best_name="" best_ips="" best_score=999999
+  local name ips score
+
+  for entry in "${DNS_CANDIDATES[@]}"; do
+    name="${entry%%|*}"
+    ips="${entry##*|}"
+    printf " %-20s → " "$name"
+
+    dns_write_config $ips
+    score=$(dns_measure)
+    score=${score:-999999}
+
+    if [ "$score" -ge 999999 ]; then
+      echo -e "${RED}FAILED${NC}"
+    else
+      echo -e "${GREEN}${score} ms${NC}"
+      if [ "$score" -lt "$best_score" ]; then
+        best_score="$score"
+        best_name="$name"
+        best_ips="$ips"
+      fi
+    fi
+  done
+
+  # Restore whatever the user had before the test.
+  dns_auto_restore
+  trap - INT TERM
+
+  echo ""
+  if [ -z "$best_name" ]; then
+    echo -e "${RED}No working DNS found. Your previous configuration was restored.${NC}"
+    return 1
+  fi
+
+  echo -e "${GREEN}Best result: $best_name ($best_ips) — ${best_score} ms${NC}"
+  echo -e "${YELLOW}Previous DNS configuration has been restored for now.${NC}"
+  echo ""
+  read -p "Apply $best_name now? [Y/n]: " ans
+  if [[ "$ans" == "n" || "$ans" == "N" ]]; then
+    echo -e "${YELLOW}Cancelled. Nothing changed.${NC}"
+    return 0
+  fi
+
+  apply_nameservers $best_ips
+  echo -e "${GREEN}$best_name applied.${NC}"
+}
+
 changeDNS() {
   rec="$1"
   fix_hosts_entry
@@ -1317,6 +1469,10 @@ changeDNS() {
   if [ "$rec" = "pishgaman" ]; then
     apply_nameservers 5.202.100.100 5.202.100.101
     echo -e "${GREEN}Pishgaman Chosen.${NC}"
+  fi
+  if [ "$rec" = "kargadan" ]; then
+    apply_nameservers 194.59.215.59 91.186.193.186
+    echo -e "${GREEN}Kargadan Chosen.${NC}"
   fi
   echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
   verify_dns
@@ -2109,52 +2265,62 @@ dns_menu () {
 while true; do
     clear
     title_box "🌐 DNS Settings"
-    echo -e "${YELLOW} [1] → ${NC} Google + Cloudflare"
-    echo -e "${YELLOW} [2] → ${NC} Google"
-    echo -e "${YELLOW} [3] → ${NC} Cloudflare"
-    echo -e "${YELLOW} [4] → ${NC} Shecan"
-    echo -e "${YELLOW} [5] → ${NC} Online 403"
-    echo -e "${YELLOW} [6] → ${NC} Radar Game"
-    echo -e "${YELLOW} [7] → ${NC} Begzar"
-    echo -e "${YELLOW} [8] → ${NC} Pishgaman"
-    echo -e "${YELLOW} [9] → ${NC} Unlock resolv.conf (Manual Edit)"
+    echo -e "${GREEN} [1] → ${NC} Auto Select Best DNS (Recommended)"
+    echo -e "${YELLOW} [2] → ${NC} Google + Cloudflare"
+    echo -e "${YELLOW} [3] → ${NC} Google"
+    echo -e "${YELLOW} [4] → ${NC} Cloudflare"
+    echo -e "${YELLOW} [5] → ${NC} Shecan"
+    echo -e "${YELLOW} [6] → ${NC} Online 403"
+    echo -e "${YELLOW} [7] → ${NC} Radar Game"
+    echo -e "${YELLOW} [8] → ${NC} Begzar"
+    echo -e "${YELLOW} [9] → ${NC} Pishgaman"
+    echo -e "${YELLOW} [10] → ${NC} Kargadan"
+    echo -e "${YELLOW} [11] → ${NC} Unlock resolv.conf (Manual Edit)"
     footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
     case $item in
       1)
-        changeDNS googlecf
+        dns_auto_select
         read -p "Press Enter to continue..."
         ;;
       2)
-        changeDNS googleonly
+        changeDNS googlecf
         read -p "Press Enter to continue..."
         ;;
       3)
-        changeDNS cfonly
+        changeDNS googleonly
         read -p "Press Enter to continue..."
         ;;
       4)
-        changeDNS shecan
+        changeDNS cfonly
         read -p "Press Enter to continue..."
         ;;
       5)
-        changeDNS online403
+        changeDNS shecan
         read -p "Press Enter to continue..."
         ;;
       6)
-        changeDNS radargame
+        changeDNS online403
         read -p "Press Enter to continue..."
         ;;
       7)
-        changeDNS begzar
+        changeDNS radargame
         read -p "Press Enter to continue..."
         ;;
       8)
-        changeDNS pishgaman
+        changeDNS begzar
         read -p "Press Enter to continue..."
         ;;
       9)
+        changeDNS pishgaman
+        read -p "Press Enter to continue..."
+        ;;
+      10)
+        changeDNS kargadan
+        read -p "Press Enter to continue..."
+        ;;
+      11)
         unlock_resolv
         read -p "Press Enter to continue..."
         ;;
