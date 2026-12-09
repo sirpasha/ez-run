@@ -194,4 +194,8 @@ ezrun_load lib/common.sh || { echo "ez-run: cannot load lib/common.sh" >&2; exit
 ezrun_load lib/net.sh    || { echo "ez-run: cannot load lib/net.sh" >&2; exit 1; }
 ezrun_load menus/main.sh || { echo "ez-run: cannot load menus/main.sh" >&2; exit 1; }
 
+# First run: the IP lookup can take a few seconds. Show a friendly message
+# instead of a frozen screen (bounded, then the menu opens anyway).
+[ "${EZRUN_NO_STATUS:-0}" != "1" ] && net_wait_ip_info 8
+
 main_menu

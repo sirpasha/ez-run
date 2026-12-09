@@ -187,6 +187,10 @@ These rules exist because of a real bug (see §7). They are mandatory.
 8. **Bound every request** with `--connect-timeout` and `--max-time`. The header
    must never block the UI: it reads from cache and refreshes in the background
    (`_bg_refresh`, at most once every 15 s, self-expiring marker file).
+   On the very first run `net_wait_ip_info` shows a bounded
+   `Please wait, we are getting IP info...` spinner (max 8 s) so the screen
+   never looks frozen; afterwards the header shows `getting info...` until the
+   background lookup fills the cache.
 9. **Never `chattr +i /etc/resolv.conf`.** Locking it is what previously made
    servers unrecoverable. Use the systemd-resolved drop-in when possible.
 

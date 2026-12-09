@@ -83,6 +83,7 @@ Useful environment variables:
    - [x] Always downloads the latest script version (no CDN/proxy caching)
    - [x] Compact header: Xray state and IP on one row inside the title frame, separated by a bar
    - [x] Header never blocks: IPs come from cache, refreshed in the background
+   - [x] First run shows a bounded "Please wait, we are getting IP info..." spinner
    - [x] Fixed: 403 HTML page no longer shown as the IP (validated with `_is_ip`, cache sanitized)
 + Xray Core (background proxy) — optional, listed like the other items in the main menu
    - [x] No forced first-run setup; install only if you want it (e.g. blocked servers)

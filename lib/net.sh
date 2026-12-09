@@ -136,16 +136,46 @@ _bg_refresh() {
   fi
   touch "$mark" 2>/dev/null
   ( "$fn" > /dev/null 2>&1 < /dev/null ) &
+  disown 2>/dev/null || true
 }
 
-# Non-blocking variant for menus/headers: cached value or a local guess,
-# with a background refresh when the cache is stale.
+# True when a valid server IP is already cached (no network needed).
+_net_ip_ready() {
+  local v
+  v=$(_cache_read_ip "$XRAY_IP_CACHE.server")
+  _is_ip "$v"
+}
+
+# One-time startup helper: show a friendly message while the first IP lookup
+# runs in the background, so the UI never looks frozen. Bounded by $1 seconds.
+net_wait_ip_info() {
+  local max="${1:-8}" i=0 spin='|/-\'
+  _net_ip_ready && return 0
+
+  # Kick off the lookup in the background (it writes the cache when done).
+  ( server_public_ip > /dev/null 2>&1 < /dev/null ) &
+
+  while [ "$i" -lt $((max * 10)) ]; do
+    if _net_ip_ready; then
+      printf '\r\033[K'
+      return 0
+    fi
+    printf '\r\033[K%s Please wait, we are getting IP info...' "${BLUE}[${spin:i%4:1}]${NC}"
+    sleep 0.1
+    i=$((i + 1))
+  done
+  printf '\r\033[K'
+  return 1
+}
+
+# Non-blocking variant for menus/headers: cached value, an instant local guess,
+# or a friendly placeholder while the first lookup runs in the background.
 server_public_ip_cached() {
   local cache="$XRAY_IP_CACHE.server" ip=""
   ip=$(_cache_read_ip "$cache")
   if [ -z "$ip" ]; then
     ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')
-    _is_ip "$ip" || ip="unknown"
+    _is_ip "$ip" || ip="getting info..."
   fi
   printf '%s' "$ip"
   if ! _cache_fresh "$cache" 300; then
@@ -170,11 +200,11 @@ xray_proxy_ip() {
   printf '%s' "$ip"
 }
 
-# Non-blocking variant: cached value, or "resolving..." while a refresh runs.
+# Non-blocking variant: cached value, or a placeholder while a refresh runs.
 xray_proxy_ip_cached() {
   local cache="$XRAY_IP_CACHE.proxy" ip=""
   ip=$(_cache_read_ip "$cache")
-  _is_ip "$ip" || ip="resolving..."
+  _is_ip "$ip" || ip="getting info..."
   printf '%s' "$ip"
   if ! _cache_fresh "$cache" 60; then
     _bg_refresh xray_proxy_ip
@@ -186,19 +216,21 @@ xray_proxy_ip_cached() {
 #  Deliberately short: the Xray state and the IP, separated by a thin bar.
 # ---------------------------------------------------------------------------
 xray_status_line() {
-  local ip w inner plain colored pad bottom
+  local ip w inner plain colored pad bottom ipcolor
   w=$(_ezrun_term_width)
   inner=$((w - 2))
   bottom=$(printf '─%.0s' $(seq 1 "$inner"))
 
   if xray_is_running; then
     ip=$(xray_proxy_ip_cached)
+    if _is_ip "$ip"; then ipcolor="$GREEN"; else ipcolor="$YELLOW"; fi
     plain=" ● Xray: connected  │  IP: $ip"
-    colored="${GREEN} ● Xray: connected${NC}  ${NC}│${NC}  ${GREEN}IP: $ip${NC}"
+    colored="${GREEN} ● Xray: connected${NC}  ${NC}│${NC}  ${ipcolor}IP: $ip${NC}"
   else
     ip=$(server_public_ip_cached)
+    if _is_ip "$ip"; then ipcolor="$NC"; else ipcolor="$YELLOW"; fi
     plain=" ○ Xray: disconnected  │  IP: $ip"
-    colored="${NC} ○ Xray: disconnected${NC}  ${NC}│${NC}  ${NC}IP: $ip${NC}"
+    colored="${NC} ○ Xray: disconnected${NC}  ${NC}│${NC}  ${ipcolor}IP: $ip${NC}"
   fi
 
   pad=$((inner - ${#plain}))
