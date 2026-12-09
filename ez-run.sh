@@ -10,7 +10,7 @@ VERSION="0.0.1"
 
 title_box () {
   title="$1"
-  width=$(tput cols)
+  width=$(tput cols 2>/dev/null || echo 80)
   inner_width=$((width - 2))
   title_len=$(echo -n "$title" | wc -m)
 
@@ -24,6 +24,7 @@ title_box () {
   echo -e "${BLUE}┌$top_line┐"
   printf '│%*s%s%*s│\n' "$left_pad" '' "$title" "$right_pad" ''
   echo -e "└$top_line┘${NC}"
+  xray_status_line
 }
 
 footer_box () {
@@ -44,42 +45,624 @@ footer_box () {
   echo -e "└$top_line┘${NC}"
 }
 
+# ============================================================
+#  XRAY CORE — background proxy client
+#  Inbounds listen ONLY on 127.0.0.1, so the SSH session and
+#  the server's own routing are never touched.
+# ============================================================
+
+XRAY_CONFIG="/usr/local/etc/xray/config.json"
+XRAY_SOCKS_PORT=10808
+XRAY_HTTP_PORT=10809
+XRAY_STATE_DIR="/var/lib/ezrun"
+XRAY_LINK_FILE="$XRAY_STATE_DIR/xray.link"
+XRAY_META_FILE="$XRAY_STATE_DIR/xray.meta"
+XRAY_IP_CACHE="$XRAY_STATE_DIR/xray.ipcache"
+
+XR_PROTO=""
+XR_REMARK=""
+XR_OUTBOUND=""
+
+url_decode() {
+  local s="${1//+/ }"
+  printf '%b' "${s//%/\\x}"
+}
+
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "$s"
+}
+
+xray_installed() { command -v xray > /dev/null 2>&1; }
+xray_is_running() { systemctl is-active --quiet xray 2>/dev/null; }
+
+xray_state_init() {
+  sudo mkdir -p "$XRAY_STATE_DIR" 2>/dev/null
+  sudo chmod 700 "$XRAY_STATE_DIR" 2>/dev/null
+}
+
+xray_ip_cache_clear() {
+  sudo rm -f "$XRAY_IP_CACHE".* 2>/dev/null
+}
+
+_xray_cache_fresh() {
+  local f="$1" ttl="$2" mtime now
+  [ -f "$f" ] || return 1
+  mtime=$(stat -c %Y "$f" 2>/dev/null || echo 0)
+  now=$(date +%s)
+  [ $((now - mtime)) -lt "$ttl" ]
+}
+
+server_public_ip() {
+  local cache="$XRAY_IP_CACHE.server" ip
+  if _xray_cache_fresh "$cache" 300; then cat "$cache" 2>/dev/null; return; fi
+  ip=$(curl -s --max-time 2 https://api.ipify.org 2>/dev/null)
+  [ -z "$ip" ] && ip=$(curl -s --max-time 2 https://ifconfig.me 2>/dev/null)
+  [ -z "$ip" ] && ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{print $7; exit}')
+  if [ -n "$ip" ]; then
+    xray_state_init
+    echo "$ip" | sudo tee "$cache" > /dev/null 2>&1
+  fi
+  echo "${ip:-unknown}"
+}
+
+xray_proxy_ip() {
+  local cache="$XRAY_IP_CACHE.proxy" ip
+  if _xray_cache_fresh "$cache" 60; then cat "$cache" 2>/dev/null; return; fi
+  ip=$(curl -s --max-time 6 --socks5-hostname "127.0.0.1:$XRAY_SOCKS_PORT" https://api.ipify.org 2>/dev/null)
+  if [ -n "$ip" ]; then
+    xray_state_init
+    echo "$ip" | sudo tee "$cache" > /dev/null 2>&1
+  fi
+  echo "${ip:-unknown}"
+}
+
+# Printed under every title_box: green when connected, neutral when not.
+xray_status_line() {
+  local ip
+  if xray_is_running; then
+    ip=$(xray_proxy_ip)
+    echo -e "${GREEN}● Xray: CONNECTED${NC}  ${GREEN}IP: $ip${NC}"
+  else
+    ip=$(server_public_ip)
+    echo -e "${NC}○ Xray: disconnected  IP: $ip${NC}"
+  fi
+}
+
+# --- tiny JSON helpers (no jq dependency) ---
+_xray_json_raw() {
+  printf '%s' "$1" | grep -o "\"$2\"[[:space:]]*:[[:space:]]*\(\"[^\"]*\"\|[0-9]*\)" \
+    | head -n1 | sed 's/^[^:]*:[[:space:]]*//; s/^"//; s/"$//'
+}
+
+# --- VLESS ---
+xray_parse_vless() {
+  local body="$1" remark=""
+  if [[ "$body" == *"#"* ]]; then
+    remark=$(url_decode "${body#*#}")
+    body="${body%%#*}"
+  fi
+  if [[ "$body" != *"@"* ]]; then
+    echo -e "${RED}vless: missing '@' (invalid link).${NC}"
+    return 1
+  fi
+
+  local uuid="${body%%@*}"
+  local rest="${body#*@}"
+  local hostport="${rest%%\?*}"
+  local query=""
+  [[ "$rest" == *"?"* ]] && query="${rest#*\?}"
+
+  local addr="${hostport%:*}"
+  local port="${hostport##*:}"
+  if [[ "$addr" == \[*\] ]]; then addr="${addr#[}"; addr="${addr%]}"; fi
+  if ! [[ "$port" =~ ^[0-9]+$ ]]; then
+    echo -e "${RED}vless: invalid port.${NC}"
+    return 1
+  fi
+
+  local security="" sni="" net="tcp" path="" hosthdr="" flow="" fp="" pbk="" sid="" spx="" alpn="" serviceName="" mode=""
+  if [ -n "$query" ]; then
+    local kv k v oldifs="$IFS"
+    IFS='&'
+    for kv in $query; do
+      k="${kv%%=*}"
+      v="${kv#*=}"
+      v=$(url_decode "$v")
+      case "$k" in
+        security) security="$v" ;;
+        sni) sni="$v" ;;
+        type) net="$v" ;;
+        path) path="$v" ;;
+        host) hosthdr="$v" ;;
+        flow) flow="$v" ;;
+        fp) fp="$v" ;;
+        pbk) pbk="$v" ;;
+        sid) sid="$v" ;;
+        spx) spx="$v" ;;
+        alpn) alpn="$v" ;;
+        serviceName) serviceName="$v" ;;
+        mode) mode="$v" ;;
+      esac
+    done
+    IFS="$oldifs"
+  fi
+
+  local stream
+  case "$net" in
+    ws)
+      stream="\"network\":\"ws\",\"wsSettings\":{\"path\":\"$(json_escape "$path")\""
+      [ -n "$hosthdr" ] && stream="$stream,\"headers\":{\"Host\":\"$(json_escape "$hosthdr")\"}"
+      stream="$stream}"
+      ;;
+    grpc)
+      stream="\"network\":\"grpc\",\"grpcSettings\":{\"serviceName\":\"$(json_escape "$serviceName")\""
+      [ "$mode" = "multi" ] && stream="$stream,\"multiMode\":true"
+      stream="$stream}"
+      ;;
+    http|h2)
+      stream="\"network\":\"h2\",\"httpSettings\":{\"path\":\"$(json_escape "$path")\""
+      [ -n "$hosthdr" ] && stream="$stream,\"host\":[\"$(json_escape "$hosthdr")\"]"
+      stream="$stream}"
+      ;;
+    tcp|raw|"")
+      stream="\"network\":\"tcp\""
+      ;;
+    *)
+      stream="\"network\":\"$(json_escape "$net")\""
+      ;;
+  esac
+
+  case "$security" in
+    tls)
+      stream="$stream,\"security\":\"tls\",\"tlsSettings\":{\"serverName\":\"$(json_escape "${sni:-${hosthdr:-$addr}}")\""
+      [ -n "$alpn" ] && stream="$stream,\"alpn\":[\"$(json_escape "$alpn")\"]"
+      [ -n "$fp" ] && stream="$stream,\"fingerprint\":\"$(json_escape "$fp")\""
+      stream="$stream}"
+      ;;
+    reality)
+      stream="$stream,\"security\":\"reality\",\"realitySettings\":{\"serverName\":\"$(json_escape "$sni")\",\"fingerprint\":\"$(json_escape "${fp:-chrome}")\",\"publicKey\":\"$(json_escape "$pbk")\",\"shortId\":\"$(json_escape "$sid")\""
+      [ -n "$spx" ] && stream="$stream,\"spiderX\":\"$(json_escape "$spx")\""
+      stream="$stream}"
+      ;;
+    *)
+      stream="$stream,\"security\":\"none\""
+      ;;
+  esac
+
+  local flowjson=""
+  [ -n "$flow" ] && flowjson=",\"flow\":\"$(json_escape "$flow")\""
+
+  XR_PROTO="vless"
+  XR_REMARK="${remark:-$addr:$port}"
+  XR_OUTBOUND="{\"protocol\":\"vless\",\"settings\":{\"vnext\":[{\"address\":\"$(json_escape "$addr")\",\"port\":$port,\"users\":[{\"id\":\"$(json_escape "$uuid")\",\"encryption\":\"none\"$flowjson}]}]},\"streamSettings\":{$stream}}"
+}
+
+# --- VMess ---
+xray_parse_vmess() {
+  local body="$1" json
+  json=$(printf '%s' "$body" | base64 -d 2>/dev/null)
+  [ -z "$json" ] && { echo -e "${RED}vmess: base64 decode failed.${NC}"; return 1; }
+
+  local add port id aid scy net host path tls sni ps
+  add=$(_xray_json_raw "$json" add)
+  port=$(_xray_json_raw "$json" port)
+  id=$(_xray_json_raw "$json" id)
+  aid=$(_xray_json_raw "$json" aid)
+  scy=$(_xray_json_raw "$json" scy)
+  net=$(_xray_json_raw "$json" net)
+  host=$(_xray_json_raw "$json" host)
+  path=$(_xray_json_raw "$json" path)
+  tls=$(_xray_json_raw "$json" tls)
+  sni=$(_xray_json_raw "$json" sni)
+  ps=$(_xray_json_raw "$json" ps)
+
+  [ -z "$add" ] && { echo -e "${RED}vmess: missing address.${NC}"; return 1; }
+  [[ "$port" =~ ^[0-9]+$ ]] || port=443
+  [[ "$aid" =~ ^[0-9]+$ ]] || aid=0
+  [ -z "$scy" ] && scy="auto"
+  [ -z "$net" ] && net="tcp"
+
+  local stream
+  case "$net" in
+    ws)
+      stream="\"network\":\"ws\",\"wsSettings\":{\"path\":\"$(json_escape "$path")\""
+      [ -n "$host" ] && stream="$stream,\"headers\":{\"Host\":\"$(json_escape "$host")\"}"
+      stream="$stream}"
+      ;;
+    grpc)
+      stream="\"network\":\"grpc\",\"grpcSettings\":{\"serviceName\":\"$(json_escape "$path")\"}"
+      ;;
+    h2|http)
+      stream="\"network\":\"h2\",\"httpSettings\":{\"path\":\"$(json_escape "$path")\""
+      [ -n "$host" ] && stream="$stream,\"host\":[\"$(json_escape "$host")\"]"
+      stream="$stream}"
+      ;;
+    *)
+      stream="\"network\":\"tcp\""
+      ;;
+  esac
+
+  if [ "$tls" = "tls" ]; then
+    stream="$stream,\"security\":\"tls\",\"tlsSettings\":{\"serverName\":\"$(json_escape "${sni:-$host}")\"}"
+  else
+    stream="$stream,\"security\":\"none\""
+  fi
+
+  XR_PROTO="vmess"
+  XR_REMARK="${ps:-$add:$port}"
+  XR_OUTBOUND="{\"protocol\":\"vmess\",\"settings\":{\"vnext\":[{\"address\":\"$(json_escape "$add")\",\"port\":$port,\"users\":[{\"id\":\"$(json_escape "$id")\",\"alterId\":$aid,\"security\":\"$(json_escape "$scy")\"}]}]},\"streamSettings\":{$stream}}"
+}
+
+# --- Shadowsocks ---
+xray_parse_ss() {
+  local body="$1" remark=""
+  if [[ "$body" == *"#"* ]]; then
+    remark=$(url_decode "${body#*#}")
+    body="${body%%#*}"
+  fi
+  body="${body%%\?*}"
+
+  local method pass addr port userinfo hostport dec rest
+  if [[ "$body" == *"@"* ]]; then
+    userinfo="${body%%@*}"
+    hostport="${body#*@}"
+    if [[ "$userinfo" != *":"* ]]; then
+      userinfo=$(printf '%s' "$userinfo" | base64 -d 2>/dev/null)
+    fi
+    method="${userinfo%%:*}"
+    pass="${userinfo#*:}"
+    addr="${hostport%:*}"
+    port="${hostport##*:}"
+  else
+    dec=$(printf '%s' "$body" | base64 -d 2>/dev/null)
+    [ -z "$dec" ] && { echo -e "${RED}ss: base64 decode failed.${NC}"; return 1; }
+    method="${dec%%:*}"
+    rest="${dec#*:}"
+    pass="${rest%%@*}"
+    hostport="${rest#*@}"
+    addr="${hostport%:*}"
+    port="${hostport##*:}"
+  fi
+
+  if [[ "$addr" == \[*\] ]]; then addr="${addr#[}"; addr="${addr%]}"; fi
+  [[ "$port" =~ ^[0-9]+$ ]] || { echo -e "${RED}ss: invalid port.${NC}"; return 1; }
+
+  XR_PROTO="shadowsocks"
+  XR_REMARK="${remark:-$addr:$port}"
+  XR_OUTBOUND="{\"protocol\":\"shadowsocks\",\"settings\":{\"servers\":[{\"address\":\"$(json_escape "$addr")\",\"port\":$port,\"method\":\"$(json_escape "$method")\",\"password\":\"$(json_escape "$pass")\"}]},\"streamSettings\":{\"network\":\"tcp\",\"security\":\"none\"}}"
+}
+
+# --- SOCKS ---
+xray_parse_socks() {
+  local body="$1" remark=""
+  if [[ "$body" == *"#"* ]]; then
+    remark=$(url_decode "${body#*#}")
+    body="${body%%#*}"
+  fi
+  body="${body%%\?*}"
+
+  local user="" pass="" addr port userinfo hostport
+  if [[ "$body" == *"@"* ]]; then
+    userinfo="${body%%@*}"
+    hostport="${body#*@}"
+    if [[ "$userinfo" != *":"* ]]; then
+      userinfo=$(printf '%s' "$userinfo" | base64 -d 2>/dev/null)
+    fi
+    user="${userinfo%%:*}"
+    pass="${userinfo#*:}"
+    addr="${hostport%:*}"
+    port="${hostport##*:}"
+  else
+    addr="${body%:*}"
+    port="${body##*:}"
+  fi
+
+  if [[ "$addr" == \[*\] ]]; then addr="${addr#[}"; addr="${addr%]}"; fi
+  [[ "$port" =~ ^[0-9]+$ ]] || { echo -e "${RED}socks: invalid port.${NC}"; return 1; }
+
+  local users=""
+  [ -n "$user" ] && users=",\"users\":[{\"user\":\"$(json_escape "$user")\",\"pass\":\"$(json_escape "$pass")\"}]"
+
+  XR_PROTO="socks"
+  XR_REMARK="${remark:-$addr:$port}"
+  XR_OUTBOUND="{\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":\"$(json_escape "$addr")\",\"port\":$port$users}]},\"streamSettings\":{\"network\":\"tcp\",\"security\":\"none\"}}"
+}
+
+# Parse any supported link (or a base64-wrapped one) into XR_* globals.
+xray_parse_link() {
+  local raw="$1"
+  raw="$(printf '%s' "$raw" | tr -d '\r\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  [ -z "$raw" ] && { echo -e "${RED}Empty config.${NC}"; return 1; }
+
+  if [[ ! "$raw" =~ ^(vless|vmess|ss|socks|socks5|trojan):// ]]; then
+    local dec
+    dec=$(printf '%s' "$raw" | base64 -d 2>/dev/null | tr -d '\r\n')
+    if [[ "$dec" =~ ^(vless|vmess|ss|socks|socks5|trojan):// ]]; then
+      raw="$dec"
+    else
+      echo -e "${RED}Unsupported config. Expected vless://, vmess://, ss:// or socks://${NC}"
+      return 1
+    fi
+  fi
+
+  local scheme="${raw%%://*}"
+  local body="${raw#*://}"
+  case "$scheme" in
+    vless) xray_parse_vless "$body" ;;
+    vmess) xray_parse_vmess "$body" ;;
+    ss) xray_parse_ss "$body" ;;
+    socks|socks5) xray_parse_socks "$body" ;;
+    *) echo -e "${RED}Unsupported scheme: $scheme${NC}"; return 1 ;;
+  esac
+}
+
+xray_build_config() {
+  local outbound="$1"
+  sudo mkdir -p "$(dirname "$XRAY_CONFIG")"
+  sudo tee "$XRAY_CONFIG" > /dev/null <<EOF
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "tag": "socks-in",
+      "listen": "127.0.0.1",
+      "port": $XRAY_SOCKS_PORT,
+      "protocol": "socks",
+      "settings": { "udp": true, "auth": "noauth" }
+    },
+    {
+      "tag": "http-in",
+      "listen": "127.0.0.1",
+      "port": $XRAY_HTTP_PORT,
+      "protocol": "http",
+      "settings": {}
+    }
+  ],
+  "outbounds": [
+    $outbound,
+    { "tag": "direct", "protocol": "freedom" },
+    { "tag": "block", "protocol": "blackhole" }
+  ]
+}
+EOF
+}
+
+xray_config_test() {
+  xray run -test -c "$XRAY_CONFIG" > /tmp/xray-test.log 2>&1 && return 0
+  xray -test -config "$XRAY_CONFIG" > /tmp/xray-test.log 2>&1 && return 0
+  return 1
+}
+
+xray_install() {
+  if xray_installed; then
+    echo -e "${GREEN}Xray-core already installed: $(xray version 2>/dev/null | head -n1)${NC}"
+    read -p "Reinstall / update? [y/N]: " ans
+    [[ "$ans" != "y" && "$ans" != "Y" ]] && return 0
+  fi
+  if ! run_loading "Installing Xray-core" bash -c 'curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh -o /tmp/xray-install.sh && bash /tmp/xray-install.sh install'; then
+    echo -e "${RED}Xray-core installation failed.${NC}"
+    return 1
+  fi
+  xray version 2>/dev/null | head -n1
+}
+
+xray_set_link() {
+  echo -e "${YELLOW}Paste your config link (vless://, vmess://, ss://, socks:// or base64).${NC}"
+  echo -e "${YELLOW}Then press Enter.${NC}"
+  local link
+  read -r link
+  [ -z "$link" ] && { echo -e "${RED}Empty input.${NC}"; return 1; }
+  if ! xray_parse_link "$link"; then return 1; fi
+
+  xray_state_init
+  printf '%s' "$link" | sudo tee "$XRAY_LINK_FILE" > /dev/null
+  sudo chmod 600 "$XRAY_LINK_FILE" 2>/dev/null
+  printf '%s|%s\n' "$XR_PROTO" "$XR_REMARK" | sudo tee "$XRAY_META_FILE" > /dev/null
+
+  echo -e "${GREEN}Config saved: [$XR_PROTO] $XR_REMARK${NC}"
+  read -p "Connect now? [Y/n]: " ans
+  if [[ "$ans" != "n" && "$ans" != "N" ]]; then
+    xray_connect
+  fi
+}
+
+xray_connect() {
+  if ! xray_installed; then
+    echo -e "${RED}Xray-core is not installed. Use option [1] first.${NC}"
+    return 1
+  fi
+  if [ ! -f "$XRAY_LINK_FILE" ]; then
+    echo -e "${RED}No config saved. Use option [2] first.${NC}"
+    return 1
+  fi
+
+  local link
+  link=$(sudo cat "$XRAY_LINK_FILE" 2>/dev/null)
+  if ! xray_parse_link "$link"; then return 1; fi
+
+  xray_build_config "$XR_OUTBOUND"
+
+  if ! xray_config_test; then
+    echo -e "${RED}Config test failed:${NC}"
+    tail -n 10 /tmp/xray-test.log
+    return 1
+  fi
+
+  run_loading "Starting Xray" sudo systemctl restart xray
+  sudo systemctl enable xray &> /dev/null
+  sleep 1
+  xray_ip_cache_clear
+
+  if xray_is_running; then
+    echo -e "${GREEN}Connected via $XR_REMARK${NC}"
+    echo -e "${YELLOW}SOCKS 127.0.0.1:$XRAY_SOCKS_PORT | HTTP 127.0.0.1:$XRAY_HTTP_PORT${NC}"
+  else
+    echo -e "${RED}Xray failed to start.${NC}"
+    sudo journalctl -u xray -n 15 --no-pager
+    return 1
+  fi
+}
+
+xray_disconnect() {
+  run_loading "Stopping Xray" sudo systemctl stop xray
+  xray_ip_cache_clear
+  echo -e "${YELLOW}Disconnected. Server IP: $(server_public_ip)${NC}"
+}
+
+xray_test() {
+  if ! xray_is_running; then
+    echo -e "${RED}Xray is not running. Connect first.${NC}"
+    return 1
+  fi
+  echo -e "${YELLOW}Direct IP :${NC} $(server_public_ip)"
+  echo -e "${YELLOW}Testing SOCKS 127.0.0.1:$XRAY_SOCKS_PORT ...${NC}"
+  local ip
+  ip=$(curl -s --max-time 10 --socks5-hostname "127.0.0.1:$XRAY_SOCKS_PORT" https://api.ipify.org 2>/dev/null)
+  if [ -n "$ip" ]; then
+    echo -e "${GREEN}Proxy IP  : $ip${NC}"
+    echo -e "${GREEN}Connection OK.${NC}"
+  else
+    echo -e "${RED}No response through the proxy.${NC}"
+    echo -e "${YELLOW}Check: sudo journalctl -u xray -n 30 --no-pager${NC}"
+    return 1
+  fi
+}
+
+xray_show_env() {
+  echo -e "${YELLOW}Use these for tools that support a proxy:${NC}"
+  echo "export http_proxy=http://127.0.0.1:$XRAY_HTTP_PORT"
+  echo "export https_proxy=http://127.0.0.1:$XRAY_HTTP_PORT"
+  echo ""
+  echo -e "${YELLOW}Or use SOCKS directly:${NC}"
+  echo "curl --socks5-hostname 127.0.0.1:$XRAY_SOCKS_PORT https://api.ipify.org"
+}
+
+xray_uninstall() {
+  read -p "Remove Xray-core completely? [y/N]: " ans
+  [[ "$ans" != "y" && "$ans" != "Y" ]] && return 0
+  run_loading "Stopping Xray" sudo systemctl stop xray
+  run_loading "Removing Xray-core" bash -c 'curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh -o /tmp/xray-install.sh && bash /tmp/xray-install.sh remove'
+  sudo rm -f "$XRAY_LINK_FILE" "$XRAY_META_FILE"
+  xray_ip_cache_clear
+  echo -e "${GREEN}Xray-core removed.${NC}"
+}
+
+xray_menu() {
+  while true; do
+    clear
+    title_box "🛰️  Xray Core"
+    if xray_installed; then
+      echo -e " Version  : ${GREEN}$(xray version 2>/dev/null | head -n1)${NC}"
+    else
+      echo -e " Version  : ${RED}not installed${NC}"
+    fi
+    if xray_is_running; then
+      echo -e " Status   : ${GREEN}CONNECTED${NC}"
+      echo -e " Out IP   : ${GREEN}$(xray_proxy_ip)${NC}"
+    else
+      echo -e " Status   : ${NC}disconnected${NC}"
+      echo -e " Server IP: ${NC}$(server_public_ip)${NC}"
+    fi
+    if [ -f "$XRAY_META_FILE" ]; then
+      echo -e " Config   : ${YELLOW}$(sudo cat "$XRAY_META_FILE" 2>/dev/null)${NC}"
+    fi
+    echo -e " Local    : SOCKS 127.0.0.1:$XRAY_SOCKS_PORT | HTTP 127.0.0.1:$XRAY_HTTP_PORT"
+    echo ""
+    echo -e "${YELLOW} [1] → ${NC} Install / Update Xray-core"
+    echo -e "${YELLOW} [2] → ${NC} Set config link (paste)"
+    echo -e "${YELLOW} [3] → ${NC} Connect (background)"
+    echo -e "${YELLOW} [4] → ${NC} Disconnect"
+    echo -e "${YELLOW} [5] → ${NC} Test connection"
+    echo -e "${YELLOW} [6] → ${NC} Show proxy env (manual use)"
+    echo -e "${YELLOW} [7] → ${NC} Uninstall Xray-core"
+    footer_box
+    echo -e "${RED} [0] →   Previous Menu${NC}"
+    read -p "Select an Item: " item
+    case $item in
+      1) xray_install; read -p "Press Enter to continue..." ;;
+      2) xray_set_link; read -p "Press Enter to continue..." ;;
+      3) xray_connect; read -p "Press Enter to continue..." ;;
+      4) xray_disconnect; read -p "Press Enter to continue..." ;;
+      5) xray_test; read -p "Press Enter to continue..." ;;
+      6) xray_show_env; read -p "Press Enter to continue..." ;;
+      7) xray_uninstall; read -p "Press Enter to continue..." ;;
+      0) break ;;
+      *) echo "Wrong Choice!"; read -p "Press Enter to continue..." ;;
+    esac
+  done
+}
+
+# First run: offer to install Xray-core and take a config link.
+xray_first_run() {
+  [ -f "$XRAY_STATE_DIR/.asked" ] && return 0
+  xray_state_init
+  sudo touch "$XRAY_STATE_DIR/.asked" 2>/dev/null
+
+  clear
+  title_box "🛰️  First Run Setup"
+  echo -e "${YELLOW}Install Xray-core now and connect through your own config?${NC}"
+  echo -e "${YELLOW}This lets the server download packages even when direct access is blocked.${NC}"
+  echo -e "${YELLOW}Your SSH connection is never touched (proxy listens on 127.0.0.1 only).${NC}"
+  echo ""
+  read -p "Install Xray-core now? [Y/n]: " ans
+  if [[ "$ans" == "n" || "$ans" == "N" ]]; then
+    echo -e "${YELLOW}Skipped. You can use Main Menu → Xray Core later.${NC}"
+    sleep 1
+    return 0
+  fi
+
+  xray_install || { read -p "Press Enter to continue..."; return 1; }
+  xray_set_link
+  read -p "Press Enter to continue..."
+}
 
 main_menu () {
+  xray_first_run
   while true; do
     clear
     title_box "🚀 Main Menu"
-    echo -e "${YELLOW} [1] → ${NC}  💻 System Settings${NC}"
-    echo -e "${YELLOW} [2] → ${NC}  🪞 Mirrors${NC}"
-    echo -e "${YELLOW} [3] → ${NC}  🚇 Tunnels${NC}"
-    echo -e "${YELLOW} [4] → ${NC}  🚇 Reverse Tunnels${NC}"
-    echo -e "${YELLOW} [5] → ${NC}  📅 Panels${NC}"
-    echo -e "${YELLOW} [6] → ${NC}  🧱 Firewall & Security [Coming soon!]${NC}"
+    echo -e "${YELLOW} [1] → ${NC}  🛰️  Xray Core (background proxy)"
+    echo -e "${YELLOW} [2] → ${NC}  💻 System Settings${NC}"
+    echo -e "${YELLOW} [3] → ${NC}  🪞 Mirrors${NC}"
+    echo -e "${YELLOW} [4] → ${NC}  🚇 Tunnels${NC}"
+    echo -e "${YELLOW} [5] → ${NC}  🚇 Reverse Tunnels${NC}"
+    echo -e "${YELLOW} [6] → ${NC}  📅 Panels${NC}"
+    echo -e "${YELLOW} [7] → ${NC}  🧱 Firewall & Security [Coming soon!]${NC}"
     footer_box
     echo -e "${RED} [0] →   Exit${NC}"
     read -p "Select an Item: " item
     case $item in
       1)
         clear
-        system_settings
+        xray_menu
         ;;
       2)
         clear
-        mirrors_menu
+        system_settings
         ;;
       3)
-      clear
-        tunnels_menu
+        clear
+        mirrors_menu
         ;;
       4)
       clear
-        reverse_tunnels_menu
+        tunnels_menu
         ;;
       5)
+      clear
+        reverse_tunnels_menu
+        ;;
+      6)
         clear
         panels_menu
         ;;
-      6)
+      7)
         clear
         echo -e "Coming soon...!"
         read -p "Press Enter to continue..."
@@ -796,8 +1379,14 @@ run_loading() {
     local logf
     logf=$(mktemp 2>/dev/null || echo "/tmp/ezrun-loading.$$")
 
+    # If the Xray background proxy is up, route downloads through it.
+    local proxy_env=()
+    if xray_is_running; then
+        proxy_env=(env "http_proxy=http://127.0.0.1:$XRAY_HTTP_PORT" "https_proxy=http://127.0.0.1:$XRAY_HTTP_PORT" "HTTP_PROXY=http://127.0.0.1:$XRAY_HTTP_PORT" "HTTPS_PROXY=http://127.0.0.1:$XRAY_HTTP_PORT")
+    fi
+
     # Non-interactive so apt/debconf never blocks waiting for a TTY.
-    DEBIAN_FRONTEND=noninteractive "$@" > "$logf" 2>&1 &
+    DEBIAN_FRONTEND=noninteractive "${proxy_env[@]}" "$@" > "$logf" 2>&1 &
     local pid=$!
     local spinstr='|/-\'
     local idx=0 start now

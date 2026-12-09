@@ -29,6 +29,15 @@ Use one of these mirrors to download the script:
 #### ☑️ To-Do
 + Main Menu
    - [x] Loading indicator (spinner + elapsed time) for all internal operations
+   - [x] Dynamic header: green + proxy IP when Xray is connected, neutral + server IP when not
++ Xray Core (background proxy)
+   - [x] First-run setup: install Xray-core and paste a config link
+   - [x] Supported links: vless://, vmess://, ss://, socks:// (plain or base64-wrapped)
+   - [x] Transports: tcp, ws, grpc, h2 + TLS / REALITY
+   - [x] Runs as a systemd service in the background (survives menu exit)
+   - [x] Local-only inbounds (SOCKS 127.0.0.1:10808, HTTP 127.0.0.1:10809) — SSH is never touched
+   - [x] Connect / Disconnect / Test connection / Show proxy env / Uninstall
+   - [x] Downloads inside the script automatically use the proxy when connected
 + Mirrors
    - [x] Auto Select (tests every mirror, picks the fastest)
    - [x] Ubuntu / Debian APT (Official, ArvanCloud, Liara, Kargadan)
