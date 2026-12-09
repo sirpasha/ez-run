@@ -1,0 +1,270 @@
+# AGENTS.md — EZ-RUN project guide
+
+> **Read this file first.** It is the map of the repository. Do not re-scan every
+> file before reading it — this document tells you where everything lives, how the
+> loader works, and which rules you must never break (especially the network rules).
+
+---
+
+## 1. What this project is
+
+**EZ-RUN** is a Bash toolkit for provisioning and maintaining Linux servers
+(mostly Ubuntu/Debian VPS used as proxy nodes). It is a menu-driven TUI:
+
+- `ez-run.sh` is the **only** entry point. It is intentionally tiny.
+- Everything else lives in `lib/` (functions) and `menus/` (screens).
+- Modules are **loaded lazily**: a submenu file is only fetched/executed when the
+  user actually opens that submenu.
+
+The script is normally executed straight from GitHub:
+
+```bash
+sudo bash -c "$(curl -fsSL "https://raw.githubusercontent.com/sirpasha/ez-run/refs/heads/master/ez-run.sh?nocache=$(date +%s)")"
+```
+
+In that mode `ez-run.sh` has **no local files next to it**, so every `lib/` and
+`menus/` file is downloaded on demand from GitHub and cached locally. That is the
+intended design: the entry point stays small and fast, and only the code the user
+actually needs is transferred.
+
+---
+
+## 2. Repository layout
+
+```
+ez-run.sh                 # bootstrap: env, loader, then main_menu
+AGENTS.md                 # this file
+README.md                 # user-facing docs
+lib/
+  common.sh               # colors, boxes, spinner, run_loading, fetch helpers
+  net.sh                  # public IP detection, proxy-aware HTTP, Xray status line
+  xray.sh                 # Xray-core install / link parsing / connect
+  mirrors.sh              # APT / npm / pip / yarn / docker mirrors
+  dns.sh                  # DNS profiles, auto-select, resolv.conf handling
+  system.sh               # update, hostname, timezone, password, certs, net info
+  ipv6.sh                 # IPv6 enable/disable + connectivity test
+  panels.sh               # 3X-UI, X-UI, Marzban, PasarGuard
+  backhaul.sh             # Backhaul install + server/client config builders
+menus/
+  main.sh                 # main_menu
+  xray.sh                 # xray_menu
+  system.sh               # system_settings
+  mirrors.sh              # mirrors_menu
+  software.sh             # install_software
+  dns.sh                  # dns_menu
+  ipv6.sh                 # ipv6_menu
+  panels.sh               # panels_menu
+  tunnels.sh              # tunnels_menu
+  reverse_tunnels.sh      # reverse_tunnels_menu
+  backhaul.sh             # backhaul_menu
+```
+
+### Function map (where to look)
+
+| Need to change… | File |
+|---|---|
+| Box drawing, colors, spinner, `run_loading`, `fetch_fresh` | `lib/common.sh` |
+| IP shown in the header, proxy detection, `xray_status_line` | `lib/net.sh` |
+| Xray install/connect/link parsing | `lib/xray.sh` |
+| Mirror lists and apply functions | `lib/mirrors.sh` |
+| DNS profiles / auto-select | `lib/dns.sh` |
+| apt update, hostname, timezone, password, certbot, network info | `lib/system.sh` |
+| IPv6 sysctl logic | `lib/ipv6.sh` |
+| Panel installers | `lib/panels.sh` |
+| Backhaul binary + toml/systemd generation | `lib/backhaul.sh` |
+| Backhaul menu, role picker, transport pickers | `menus/backhaul.sh` |
+| Menu text / numbering / navigation | `menus/*.sh` |
+
+---
+
+## 3. Bootstrap and the lazy module loader
+
+`ez-run.sh` defines these globals before anything else:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `EZRUN_VERSION` | `0.1.0` | shown in the footer |
+| `EZRUN_ROOT` | dir of `ez-run.sh` (only if it is a real checkout) | where local modules are looked up; empty when piped via `bash -c` |
+| `EZRUN_REPO_RAW` | GitHub raw base | override the primary download base |
+| `EZRUN_CACHE_DIR` | `~/.cache/ez-run` | downloaded module cache |
+| `EZRUN_CACHE_TTL` | `86400` | seconds a cached module stays valid |
+| `EZRUN_OFFLINE` | `0` | `1` = never download, use cache only |
+| `EZRUN_HTTP_PROXY` | auto | HTTP proxy used for module downloads |
+| `EZRUN_NO_STATUS` | `0` | `1` = do not print the Xray status line |
+
+### `ezrun_load <relative-path>`
+
+This is the **only** way to pull in a module. It is idempotent (a module is
+sourced at most once) and resolves in this order:
+
+1. `$EZRUN_ROOT/<path>` — local checkout (development).
+2. `$EZRUN_CACHE_DIR/<path>` — if the cached copy is younger than `EZRUN_CACHE_TTL`.
+3. Download from GitHub (primary base, then `ghproxy.net`, then `raw.gitmirror.com`),
+   store in the cache, then source it.
+4. Stale cache as a last resort.
+
+Usage inside a menu file:
+
+```bash
+ezrun_load lib/xray.sh || { echo "cannot load xray module"; return 1; }
+```
+
+**Never** `source` a module directly and **never** add new functions to
+`ez-run.sh`. If a menu needs a library, call `ezrun_load` at the top of the menu
+function (or right before the call), not at file scope, so the download only
+happens when the user opens that submenu.
+
+### Download safety
+
+`_ezrun_dl_path` refuses a downloaded file that looks like an HTML error page
+(`<!doctype`, `<html`, `<head`, `<body`). This prevents a proxy/CDN 403 page from
+being cached and later executed as shell code.
+
+---
+
+## 4. How to add a new menu
+
+1. Create `menus/<name>.sh`:
+
+```bash
+# menus/foo.sh
+ezrun_load lib/common.sh
+
+foo_menu() {
+  while true; do
+    clear
+    title_box "🧪 Foo"
+    echo -e "${YELLOW} [1] → ${NC} Do something"
+    footer_box
+    echo -e "${RED} [0] →   Previous Menu${NC}"
+    read -r -p "Select an Item: " item
+    case "$item" in
+      1) ezrun_load lib/foo.sh && foo_do_something; ezrun_pause ;;
+      0) break ;;
+      *) echo "Wrong Choice!"; ezrun_pause ;;
+    esac
+  done
+}
+```
+
+2. Add an entry in `menus/main.sh` (or the relevant parent menu):
+
+```bash
+      8) ezrun_load menus/foo.sh && foo_menu ;;
+```
+
+3. Add the function itself to `lib/foo.sh` (create it if needed).
+
+## 5. How to add a new function library
+
+Create `lib/<name>.sh` with a header comment, no top-level side effects, and only
+function definitions plus `UPPER_CASE` constants. It must be safe to source twice
+(the loader already guards this, but keep it side-effect free anyway).
+
+---
+
+## 6. Network rules — **read before touching any `curl`**
+
+These rules exist because of a real bug (see §7). They are mandatory.
+
+1. **Always use `-f` (`--fail`) with `curl`.** Without it, a `403 Forbidden`
+   response body (an HTML page) is written to stdout and treated as data.
+2. **Never print or cache raw `curl` output.** Validate it first.
+3. **Validate every IP** with `_is_ip` (from `lib/net.sh`) before displaying or
+   caching it. `_is_ip` rejects HTML, empty strings, and out-of-range octets.
+4. **Sanitize the cache on read.** `_cache_read_ip` deletes a cache file whose
+   content is not a valid IP or the literal `unknown`.
+5. **Use `--noproxy '*'` for direct requests** (public IP detection) so a stray
+   `http_proxy` environment variable cannot hijack them.
+6. **Use the proxy for downloads when Xray is up.** `fetch_fresh`, `net_download`
+   and `run_loading` automatically add `--proxy http://127.0.0.1:10809` when
+   `xray_is_running` is true.
+7. **Cache-bust GitHub raw URLs** with a `?ezrun_nocache=<ts>-<rand>` query string
+   plus `Cache-Control: no-cache` headers. `fetch_fresh` and `fresh_url` do this.
+8. **Bound every request** with `--connect-timeout` and `--max-time`. The header
+   must never block the UI: it reads from cache and refreshes in the background
+   (`_bg_refresh`, at most once every 15 s, self-expiring marker file).
+9. **Never `chattr +i /etc/resolv.conf`.** Locking it is what previously made
+   servers unrecoverable. Use the systemd-resolved drop-in when possible.
+
+### IP endpoints used (in order)
+
+`https://api.ipify.org`, `https://ifconfig.me/ip`, `https://icanhazip.com`,
+`https://ipinfo.io/ip`, `https://api.my-ip.io/ip`, then the local route
+(`ip -4 route get 1.1.1.1` → `src` field). If all fail the value is `unknown`.
+
+---
+
+## 7. The 403 HTML bug (root cause and fix)
+
+**Symptom** (old version):
+
+```
+○ Xray: disconnected  IP:
+<html><head><title>403 Forbidden</title>...
+```
+
+**Root cause:** `server_public_ip()` ran `curl -s` (no `-f`). When the endpoint
+returned `403 Forbidden`, the HTML body was assigned to `ip`. The `_is_ip` check
+failed, but the variable still held the HTML, and the code then did
+`[ -n "$ip" ] && cache_write "$ip"` — so the HTML page was **cached** and printed
+on every subsequent render (and the cache was considered fresh for 300 s).
+
+**Fix (now in `lib/net.sh`):**
+
+- `curl -f` → a 403 produces no body at all.
+- The result is validated with `_is_ip` **before** it is cached or printed.
+- `_cache_read_ip` validates on read and deletes poisoned cache files.
+- Multiple endpoints are tried, then the local route, then `unknown`.
+- The header never blocks: cached value + background refresh.
+
+**If you see HTML in the header again**, the cache is poisoned. Clear it:
+
+```bash
+sudo rm -f /var/lib/ezrun/ip.*
+```
+
+---
+
+## 8. Coding conventions
+
+- Bash 4+, `#!/usr/bin/env bash`, `set -o pipefail` in the entry point only.
+  **Do not** use `set -e` — menus rely on non-zero returns.
+- Indent with 2 spaces. Quote every expansion: `"$var"`, `"${arr[@]}"`.
+- Use `local` for all function variables.
+- Colors: `$RED $GREEN $YELLOW $BLUE $NC` from `lib/common.sh`.
+- Menu items: `echo -e "${YELLOW} [N] → ${NC} Label"`.
+- Always end a menu with `[0] → Previous Menu` and `break` on `0`.
+- Use `ezrun_pause` instead of a bare `read -p "Press Enter..."`.
+- Never call `exit` from inside a menu action — `return` instead, otherwise the
+  whole program dies and the user loses the menu.
+- `sudo` is used inline; do not require the whole script to run as root.
+- Keep functions side-effect free at source time (no commands at file scope).
+
+---
+
+## 9. Testing
+
+```bash
+# syntax check every file
+for f in ez-run.sh lib/*.sh menus/*.sh; do bash -n "$f" || echo "FAIL $f"; done
+
+# shellcheck (optional but recommended)
+shellcheck -x ez-run.sh lib/*.sh menus/*.sh
+
+# run locally (uses the local files, no downloads)
+sudo ./ez-run.sh
+
+# run with a clean module cache
+rm -rf ~/.cache/ez-run && sudo ./ez-run.sh
+
+# force offline mode (must work from cache only)
+EZRUN_OFFLINE=1 sudo ./ez-run.sh
+```
+
+---
+
+## 10. Versioning
+
+`EZRUN_VERSION` lives in `ez-run.sh` and is printed in the footer. Bump it when
+the module layout or the loader changes.

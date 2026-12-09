@@ -27,12 +27,61 @@ Use one of these mirrors to download the script:
  sudo bash -c "$(curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' "https://raw.gitmirror.com/sirpasha/ez-run/refs/heads/master/ez-run.sh?nocache=$(date +%s)")"
 ~~~
 
+#### 🧩 Project Structure (modular, lazy-loaded)
+`ez-run.sh` is a tiny bootstrap. Every `lib/` and `menus/` file is downloaded
+from GitHub **only when you open that submenu**, then cached locally
+(`~/.cache/ez-run`, 24h TTL). This keeps the first download small and fast.
+
+```
+ez-run.sh            # bootstrap: env, lazy loader (ezrun_load), then main_menu
+AGENTS.md            # developer map of the repo (read this first)
+lib/
+  common.sh          # colors, boxes, spinner, run_loading, fetch helpers
+  net.sh             # public IP detection, proxy-aware HTTP, Xray status line
+  xray.sh            # Xray-core install / link parsing / connect
+  mirrors.sh         # APT / npm / pip / yarn / docker mirrors
+  dns.sh             # DNS profiles, auto-select, resolv.conf handling
+  system.sh          # update, hostname, timezone, password, certs, net info
+  ipv6.sh            # IPv6 enable/disable + connectivity test
+  panels.sh          # 3X-UI, X-UI, Marzban, PasarGuard
+  backhaul.sh        # Backhaul install + server/client config builders
+menus/
+  main.sh            # main_menu
+  xray.sh            # xray_menu
+  system.sh          # system_settings
+  mirrors.sh         # mirrors_menu
+  software.sh        # install_software
+  dns.sh             # dns_menu
+  ipv6.sh            # ipv6_menu
+  panels.sh          # panels_menu
+  tunnels.sh         # tunnels_menu
+  reverse_tunnels.sh # reverse_tunnels_menu
+  backhaul.sh        # backhaul_menu
+```
+
+Useful environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `EZRUN_OFFLINE` | `0` | `1` = never download, use cache only |
+| `EZRUN_CACHE_DIR` | `~/.cache/ez-run` | downloaded module cache |
+| `EZRUN_CACHE_TTL` | `86400` | seconds a cached module stays valid |
+| `EZRUN_REPO_RAW` | GitHub raw base | override the primary download base |
+| `EZRUN_NO_STATUS` | `0` | `1` = do not print the Xray status line |
+
 #### ☑️ To-Do
++ Architecture
+   - [x] Split the monolithic script into `lib/` (functions) and `menus/` (screens)
+   - [x] Lazy module loader (`ezrun_load`) — submenus fetched from GitHub on demand
+   - [x] Local module cache with TTL + offline mode
+   - [x] HTML error-page detection so a 403 page is never cached/executed
+   - [x] `AGENTS.md` developer map of the repository
 + Main Menu
    - [x] Loading indicator (spinner + elapsed time) for all internal operations
    - [x] Always downloads the latest script version (no CDN/proxy caching)
    - [x] Dynamic header: green + proxy IP when Xray is connected, neutral + server IP when not
    - [x] Header never blocks: IPs come from cache, refreshed in the background
+   - [x] Fixed: 403 HTML page no longer shown as the IP (validated with `_is_ip`, cache sanitized)
 + Xray Core (background proxy) — optional, highlighted as a separate block in the main menu
    - [x] No forced first-run setup; install only if you want it (e.g. blocked servers)
    - [x] After a fresh install it offers to paste a config link right away
