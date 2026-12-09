@@ -297,6 +297,7 @@ panels_menu () {
     echo -e "${YELLOW} [3] → ${NC} Marzban"
     echo -e "${YELLOW} [4] → ${NC} Marzneshin [Coming Soon!]"
     echo -e "${YELLOW} [5] → ${NC} S-UI"
+    echo -e "${YELLOW} [6] → ${NC} PasarGuard"
     footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Choose One: " cntype
@@ -331,6 +332,10 @@ panels_menu () {
         echo -e "${NC}==============================================${NC}"
         read -p "Press Enter to continue..."
         ;;
+      6)
+        clear
+        menu_pasarguard
+        ;;
       0)
         break
       ;;
@@ -339,6 +344,112 @@ panels_menu () {
         read -p "Press Enter to continue..."
         ;;
   esac
+  done
+}
+
+PASARGUARD_SCRIPT_URL="https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh"
+
+install_pasarguard () {
+  local db="$1"
+  clear
+  echo -e "${GREEN}Installing PasarGuard Panel${NC}"
+  if [[ -n "$db" ]]; then
+    echo -e "${BLUE}Database: ${YELLOW}$db${NC}"
+  else
+    echo -e "${BLUE}Database: ${YELLOW}SQLite${NC}"
+  fi
+  echo -e "${YELLOW}Downloading installer...${NC}"
+
+  if ! curl -fsSL "$PASARGUARD_SCRIPT_URL" -o /tmp/pg.sh; then
+    echo -e "${RED}Failed to download the PasarGuard installer.${NC}"
+    echo -e "${YELLOW}Fix: set a working DNS (System Settings → DNS Settings) and retry.${NC}"
+    return 1
+  fi
+
+  if [[ -n "$db" ]]; then
+    sudo bash /tmp/pg.sh install --database "$db"
+  else
+    sudo bash /tmp/pg.sh install
+  fi
+
+  echo -e "${NC}==============================================${NC}"
+  echo -e "${YELLOW}Important note:${NC}"
+  echo -e "${YELLOW}Files: /opt/pasarguard | Config: /opt/pasarguard/.env | Data: /var/lib/pasarguard${NC}"
+  echo -e "${YELLOW}Dashboard is not reachable by IP. Issue an SSL certificate and open https://YOUR_DOMAIN:8000/dashboard/${NC}"
+  echo -e "${YELLOW}For local access use SSH port forwarding to http://localhost:8000/dashboard/${NC}"
+  echo -e "${NC}==============================================${NC}"
+}
+
+uninstall_pasarguard () {
+  clear
+  read -p "Are you sure you want to uninstall PasarGuard? [y/N]: " confirm
+  if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
+    echo -e "${YELLOW}Cancelled.${NC}"
+    return 0
+  fi
+  if ! curl -fsSL "$PASARGUARD_SCRIPT_URL" -o /tmp/pg.sh; then
+    echo -e "${RED}Failed to download the PasarGuard installer.${NC}"
+    return 1
+  fi
+  sudo bash /tmp/pg.sh uninstall
+}
+
+menu_pasarguard () {
+  while true; do
+    clear
+    title_box "📅 PasarGuard Menu"
+    echo -e "${YELLOW} [1] → ${NC} Install [TimescaleDB - Recommended]"
+    echo -e "${YELLOW} [2] → ${NC} Install [PostgreSQL]"
+    echo -e "${YELLOW} [3] → ${NC} Install [MySQL]"
+    echo -e "${YELLOW} [4] → ${NC} Install [MariaDB]"
+    echo -e "${YELLOW} [5] → ${NC} Install [SQLite]"
+    echo -e "${YELLOW} [6] → ${NC} View Help"
+    echo -e "${YELLOW} [7] → ${NC} Uninstall"
+    footer_box
+    echo -e "${RED} [0] →   Previous Menu${NC}"
+    read -p "Choose One: " cntype
+    case $cntype in
+      1)
+        install_pasarguard "timescaledb"
+        read -p "Press Enter to continue..."
+        ;;
+      2)
+        install_pasarguard "postgresql"
+        read -p "Press Enter to continue..."
+        ;;
+      3)
+        install_pasarguard "mysql"
+        read -p "Press Enter to continue..."
+        ;;
+      4)
+        install_pasarguard "mariadb"
+        read -p "Press Enter to continue..."
+        ;;
+      5)
+        install_pasarguard ""
+        read -p "Press Enter to continue..."
+        ;;
+      6)
+        clear
+        if curl -fsSL "$PASARGUARD_SCRIPT_URL" -o /tmp/pg.sh; then
+          sudo bash /tmp/pg.sh --help
+        else
+          echo -e "${RED}Failed to download the PasarGuard installer.${NC}"
+        fi
+        read -p "Press Enter to continue..."
+        ;;
+      7)
+        uninstall_pasarguard
+        read -p "Press Enter to continue..."
+        ;;
+      0)
+        break
+      ;;
+      *)
+        echo "Wrong Choice!"
+        read -p "Press Enter to continue..."
+        ;;
+    esac
   done
 }
 
@@ -432,24 +543,61 @@ ipv6_status() {
 }
 
 ipv6_ping_test() {
+  local state
+  state=$(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null)
+  if [ "$state" = "1" ]; then
+    echo -e "\n${YELLOW}IPv6 is disabled, skipping connectivity test.${NC}"
+    return 0
+  fi
+
   echo -e "\n${YELLOW}Running IPv6 connectivity tests...${NC}"
-  local targets=("2606:4700:4700::1111" "2001:4860:4860::8888" "ipv6.google.com")
+
+  # Prefer 'ping -6'; fall back to 'ping6' if the old binary exists.
+  local pingcmd=""
+  if ping -6 -c 1 -W 1 127.0.0.1 > /dev/null 2>&1 || command -v ping > /dev/null 2>&1; then
+    pingcmd="ping -6"
+  elif command -v ping6 > /dev/null 2>&1; then
+    pingcmd="ping6"
+  else
+    echo -e "${RED}ping is not available. Install iputils-ping.${NC}"
+    return 1
+  fi
+
+  local targets=("2606:4700:4700::1111" "2001:4860:4860::8888")
   local ok=0
   for t in "${targets[@]}"; do
-    printf " ping6 %-24s → " "$t"
-    if ping6 -c 2 -W 2 "$t" > /dev/null 2>&1; then
+    printf " %-24s → " "$t"
+    # 'timeout' guarantees we never hang, even if DNS/route stalls.
+    if timeout 6 $pingcmd -c 2 -W 2 "$t" > /dev/null 2>&1; then
       echo -e "${GREEN}OK${NC}"
       ((ok++))
     else
       echo -e "${RED}FAILED${NC}"
     fi
   done
+
+  # Hostname test is done last and with a hard timeout, since DNS may hang.
+  printf " %-24s → " "ipv6.google.com"
+  if timeout 8 $pingcmd -c 2 -W 2 "ipv6.google.com" > /dev/null 2>&1; then
+    echo -e "${GREEN}OK${NC}"
+    ((ok++))
+  else
+    echo -e "${RED}FAILED${NC}"
+  fi
+
   echo ""
   if [ "$ok" -eq 0 ]; then
     echo -e "${RED}No IPv6 connectivity detected.${NC}"
   else
-    echo -e "${GREEN}$ok/${#targets[@]} IPv6 targets reachable.${NC}"
+    echo -e "${GREEN}$ok/3 IPv6 targets reachable.${NC}"
   fi
+}
+
+ipv6_ssh_is_v6() {
+  # $SSH_CONNECTION = "client_ip client_port server_ip server_port"
+  local server_ip
+  server_ip=$(echo "${SSH_CONNECTION:-}" | awk '{print $3}')
+  [[ "$server_ip" == *:* ]]
 }
 
 ipv6_set() {
@@ -461,21 +609,29 @@ ipv6_set() {
     value=0
   fi
 
+  # Disabling IPv6 while connected over IPv6 kills the SSH session instantly.
+  if [ "$state" = "disable" ] && ipv6_ssh_is_v6; then
+    echo -e "${RED}You are connected to this server over IPv6.${NC}"
+    echo -e "${RED}Disabling IPv6 now would drop your SSH session.${NC}"
+    echo -e "${YELLOW}Connect over IPv4 first, then run this again.${NC}"
+    return 1
+  fi
+
   local conf="/etc/sysctl.conf"
   sudo cp "$conf" "${conf}.bak" &> /dev/null
 
   # Remove any previous lines we manage, then append the new value.
+  # NOTE: loopback (lo) is intentionally left alone so local services
+  # that bind to ::1 keep working.
   sudo sed -i '/^net\.ipv6\.conf\.all\.disable_ipv6/d; /^net\.ipv6\.conf\.default\.disable_ipv6/d; /^net\.ipv6\.conf\.lo\.disable_ipv6/d' "$conf"
   {
     echo "net.ipv6.conf.all.disable_ipv6 = $value"
     echo "net.ipv6.conf.default.disable_ipv6 = $value"
-    echo "net.ipv6.conf.lo.disable_ipv6 = $value"
   } | sudo tee -a "$conf" > /dev/null
 
   # Apply immediately without reboot.
   sudo sysctl -w net.ipv6.conf.all.disable_ipv6=$value > /dev/null
   sudo sysctl -w net.ipv6.conf.default.disable_ipv6=$value > /dev/null
-  sudo sysctl -w net.ipv6.conf.lo.disable_ipv6=$value > /dev/null
 
   if [ "$state" = "disable" ]; then
     echo -e "${GREEN}IPv6 disabled in $conf and applied.${NC}"
@@ -483,6 +639,17 @@ ipv6_set() {
     echo -e "${GREEN}IPv6 enabled in $conf and applied.${NC}"
   fi
   echo -e "${YELLOW}Current status:${NC} $(ipv6_status)"
+
+  # Safety net: make sure IPv4 still works, otherwise roll back.
+  if ! timeout 5 ping -4 -c 1 -W 2 1.1.1.1 > /dev/null 2>&1; then
+    echo -e "${RED}IPv4 connectivity check failed after the change. Rolling back...${NC}"
+    sudo sysctl -w net.ipv6.conf.all.disable_ipv6=0 > /dev/null
+    sudo sysctl -w net.ipv6.conf.default.disable_ipv6=0 > /dev/null
+    sudo sed -i '/^net\.ipv6\.conf\.all\.disable_ipv6/d; /^net\.ipv6\.conf\.default\.disable_ipv6/d' "$conf"
+    echo -e "${YELLOW}Rolled back. IPv6 is enabled again.${NC}"
+    return 1
+  fi
+  echo -e "${GREEN}IPv4 connectivity OK.${NC}"
 }
 
 ipv6_menu () {
@@ -500,8 +667,9 @@ ipv6_menu () {
     case $item in
       1)
         clear
-        ipv6_set disable
-        ipv6_ping_test
+        if ipv6_set disable; then
+          ipv6_ping_test
+        fi
         read -p "Press Enter to continue..."
         ;;
       2)

@@ -55,6 +55,7 @@ curl -fsSL https://raw.gitmirror.com/sirpasha/ez-run/main/ez-run.sh -o ez-run.sh
    - [x] Marzban
    - [ ] Marzneshin
    - [x] S-UI By Alireza0
+   - [x] PasarGuard [TimescaleDB, PostgreSQL, MySQL, MariaDB, SQLite]
  + Firewall and Security
    - [ ] TBD!
   
@@ -65,3 +66,4 @@ curl -fsSL https://raw.gitmirror.com/sirpasha/ez-run/main/ez-run.sh -o ez-run.sh
  - [MHSanaei](https://github.com/MHSanaei)
  - [Alireza0](https://github.com/Alireza0)
  - [Marzban](https://github.com/Gozargah)
+ - [PasarGuard](https://github.com/PasarGuard)
