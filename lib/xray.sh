@@ -398,12 +398,39 @@ xray_release_bases() {
   done
 }
 
+# Download one URL to <out> with a live spinner, so a slow or blocked source
+# never looks like a frozen screen. Returns 0 only when the file exists and
+# starts with "PK" (a real zip, not an HTML error page).
+_xray_dl_one() {
+  local url="$1" out="$2" pid rc start now idx=0 spin='|/-\'
+  rm -f "$out" 2>/dev/null
+  # -f: a 403/404 body is never written.
+  curl -fL --connect-timeout 8 --max-time 120 \
+    "${EZRUN_CURL_PROXY[@]}" "$url" -o "$out" > /dev/null 2>&1 &
+  pid=$!
+  start=$(date +%s)
+  while kill -0 "$pid" 2>/dev/null; do
+    now=$(date +%s)
+    printf "\r    ${BLUE}[%s]${NC} downloading ... %ss " "${spin:idx%4:1}" "$((now - start))"
+    sleep 0.1
+    idx=$((idx + 1))
+  done
+  wait "$pid"; rc=$?
+  printf "\r\033[K"
+  [ "$rc" -eq 0 ] && [ -s "$out" ] && [ "$(head -c 2 "$out" 2>/dev/null)" = "PK" ]
+}
+
 # Download the release zip for this architecture. Sets XRAY_ZIP on success.
 #
 # A saved source may be either a base directory (…/latest/download) or a full
 # URL to a .zip file (e.g. a raw.githubusercontent.com link the user pasted).
+#
+# Every source is tried with a visible spinner and a bounded timeout. If all
+# fail, the user is offered a mirror picker and a single retry instead of being
+# dropped back to a silent failure (which used to force a Ctrl+C / script exit).
 xray_download_release() {
-  local arch asset out base url
+  local attempt="${1:-1}"
+  local arch asset out base url short
   arch=$(xray_arch)
   if [ -z "$arch" ]; then
     echo -e "${RED}Unsupported CPU architecture: $(uname -m)${NC}"
@@ -419,20 +446,32 @@ xray_download_release() {
       *.zip) url="$base" ;;
       *)     url="$base/$asset" ;;
     esac
-    rm -f "$out" 2>/dev/null
-    # -f: a 403/404 body is never written. A real zip starts with "PK".
-    if curl -fL --connect-timeout 10 --max-time 300 \
-         "${EZRUN_CURL_PROXY[@]}" \
-         "$url" -o "$out" 2>/dev/null \
-       && [ -s "$out" ] && [ "$(head -c 2 "$out" 2>/dev/null)" = "PK" ]; then
+    short=$(printf '%s' "$base" | sed 's#^https\?://##')
+    echo -e "${YELLOW}  → $short${NC}"
+    if _xray_dl_one "$url" "$out"; then
       XRAY_ZIP="$out"
+      echo -e "${GREEN}  ✔ downloaded $asset${NC}"
       return 0
     fi
+    echo -e "${RED}  ✖ failed${NC}"
   done < <(xray_release_bases)
 
   rm -f "$out" 2>/dev/null
+  echo ""
   echo -e "${RED}Could not download $asset from any source.${NC}"
-  echo -e "${YELLOW}Try option [7] to pick a different download source.${NC}"
+  echo -e "${YELLOW}github.com is often blocked on these servers.${NC}"
+
+  if [ "$attempt" -lt 2 ]; then
+    local ans
+    read -r -p "Choose a download source and retry now? [Y/n]: " ans || ans="n"
+    if [[ "$ans" != "n" && "$ans" != "N" ]]; then
+      xray_set_mirror
+      xray_download_release 2
+      return $?
+    fi
+  fi
+
+  echo -e "${YELLOW}Tip: menu option [7] lets you pick a mirror or paste a full .zip URL.${NC}"
   return 1
 }
 
@@ -456,8 +495,10 @@ xray_fetch_geo_files() {
   local s
   _ezrun_proxy_flags
 
+  # Bounded and visible: this is optional, so it must never look like a hang.
+  echo -e "${YELLOW}Fetching geo data (optional, best-effort)...${NC}"
   for s in "${geoip_src[@]}"; do
-    if curl -fsSL --connect-timeout 8 --max-time 120 "${EZRUN_CURL_PROXY[@]}" \
+    if curl -fsSL --connect-timeout 5 --max-time 25 "${EZRUN_CURL_PROXY[@]}" \
          "$s" -o /tmp/ezrun-geoip.dat 2>/dev/null \
        && [ -s /tmp/ezrun-geoip.dat ]; then
       sudo install -m 644 /tmp/ezrun-geoip.dat "$XRAY_SHARE_DIR/geoip.dat" 2>/dev/null
@@ -465,7 +506,7 @@ xray_fetch_geo_files() {
     fi
   done
   for s in "${geosite_src[@]}"; do
-    if curl -fsSL --connect-timeout 8 --max-time 120 "${EZRUN_CURL_PROXY[@]}" \
+    if curl -fsSL --connect-timeout 5 --max-time 25 "${EZRUN_CURL_PROXY[@]}" \
          "$s" -o /tmp/ezrun-geosite.dat 2>/dev/null \
        && [ -s /tmp/ezrun-geosite.dat ]; then
       sudo install -m 644 /tmp/ezrun-geosite.dat "$XRAY_SHARE_DIR/geosite.dat" 2>/dev/null
@@ -518,7 +559,7 @@ xray_set_mirror() {
   echo ""
   echo -e " ${BLUE}ℹ  raw.githubusercontent.com cannot serve release zips (404).${NC}"
   echo -e " ${BLUE}   Use it for geo data, or paste a full .zip URL from a mirror.${NC}"
-  read -r -p "Select: " ans
+  read -r -p "Select: " ans || ans=""
 
   if [ "$ans" = "0" ]; then
     sudo rm -f "$XRAY_MIRROR_FILE" 2>/dev/null
@@ -527,7 +568,7 @@ xray_set_mirror() {
   fi
   if [ "$ans" = "c" ] || [ "$ans" = "C" ]; then
     echo -e "${YELLOW}Paste the full URL to Xray-linux-<arch>.zip:${NC}"
-    read -r custom
+    read -r custom || custom=""
     custom=$(printf '%s' "$custom" | tr -d '[:space:]')
     case "$custom" in
       http://*|https://*) ;;
@@ -556,7 +597,7 @@ xray_install() {
   if xray_installed; then
     was_installed=1
     echo -e "${GREEN}Xray-core already installed: $(xray version 2>/dev/null | head -n1)${NC}"
-    read -r -p "Reinstall / update? [y/N]: " ans
+    read -r -p "Reinstall / update? [y/N]: " ans || ans=""
     [[ "$ans" != "y" && "$ans" != "Y" ]] && return 0
   fi
 
@@ -615,7 +656,7 @@ xray_install() {
   if [ "$was_installed" -eq 0 ] && [ ! -f "$XRAY_LINK_FILE" ]; then
     echo ""
     echo -e "${YELLOW}Next step: paste your config link so Xray can connect.${NC}"
-    read -r -p "Set config link now? [Y/n]: " ans
+    read -r -p "Set config link now? [Y/n]: " ans || ans=""
     if [[ "$ans" != "n" && "$ans" != "N" ]]; then
       xray_set_link
     fi
@@ -626,7 +667,7 @@ xray_set_link() {
   echo -e "${YELLOW}Paste your config link (vless://, vmess://, ss://, socks:// or base64).${NC}"
   echo -e "${YELLOW}Then press Enter.${NC}"
   local link ans
-  read -r link
+  read -r link || link=""
   [ -z "$link" ] && { echo -e "${RED}Empty input.${NC}"; return 1; }
   if ! xray_parse_link "$link"; then return 1; fi
 
@@ -636,7 +677,7 @@ xray_set_link() {
   printf '%s|%s\n' "$XR_PROTO" "$XR_REMARK" | sudo tee "$XRAY_META_FILE" > /dev/null
 
   echo -e "${GREEN}Config saved: [$XR_PROTO] $XR_REMARK${NC}"
-  read -r -p "Connect now? [Y/n]: " ans
+  read -r -p "Connect now? [Y/n]: " ans || ans=""
   if [[ "$ans" != "n" && "$ans" != "N" ]]; then
     xray_connect
   fi
@@ -717,7 +758,7 @@ xray_show_env() {
 
 xray_uninstall() {
   local ans
-  read -r -p "Remove Xray-core completely? [y/N]: " ans
+  read -r -p "Remove Xray-core completely? [y/N]: " ans || ans=""
   [[ "$ans" != "y" && "$ans" != "Y" ]] && return 0
   run_loading "Stopping Xray" sudo systemctl stop xray
   sudo systemctl disable xray &> /dev/null

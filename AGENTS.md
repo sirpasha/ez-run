@@ -86,12 +86,14 @@ menus/
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `EZRUN_VERSION` | `0.2.0` | shown in the footer |
+| `EZRUN_VERSION` | `0.2.1` | shown in the footer; also invalidates the module cache |
 | `EZRUN_ROOT` | dir of `ez-run.sh` (only if it is a real checkout) | where local modules are looked up; empty when piped via `bash -c` |
 | `EZRUN_REPO_RAW` | GitHub raw base | override the primary download base |
 | `EZRUN_CACHE_DIR` | `~/.cache/ez-run` | downloaded module cache |
 | `EZRUN_CACHE_TTL` | `86400` | seconds a cached module stays valid |
 | `EZRUN_OFFLINE` | `0` | `1` = never download, use cache only |
+| `EZRUN_FRESH` | `0` | `1` = ignore the module cache for this run (`--fresh`) |
+| `EZRUN_DEBUG` | `0` | `1` = print where each module was loaded from |
 | `EZRUN_HTTP_PROXY` | auto | HTTP proxy used for module downloads |
 | `EZRUN_NO_STATUS` | `0` | `1` = do not print the Xray status line |
 
@@ -101,10 +103,24 @@ This is the **only** way to pull in a module. It is idempotent (a module is
 sourced at most once) and resolves in this order:
 
 1. `$EZRUN_ROOT/<path>` — local checkout (development).
-2. `$EZRUN_CACHE_DIR/<path>` — if the cached copy is younger than `EZRUN_CACHE_TTL`.
+2. `$EZRUN_CACHE_DIR/<path>` — if the cached copy is younger than `EZRUN_CACHE_TTL`
+   (skipped when `EZRUN_FRESH=1`).
 3. Download from GitHub (primary base, then `ghproxy.net`, then `raw.gitmirror.com`),
    store in the cache, then source it.
 4. Stale cache as a last resort.
+
+### Cache invalidation — why a pushed fix used to "not work"
+
+`_ezrun_cache_sync` runs once at startup and compares `$EZRUN_CACHE_DIR/.version`
+with `EZRUN_VERSION`. On a mismatch the cache is **marked stale** (not deleted),
+so every module is re-downloaded while the old copy stays available as the
+last-resort fallback. **Bumping `EZRUN_VERSION` is what makes a fix reach
+users** — otherwise a module cached 24 h ago keeps running and the change
+appears to have no effect. Never ship a behavioural fix without bumping the
+version.
+
+For a one-off refresh without a version bump, run `sudo ./ez-run.sh --fresh`
+(or `EZRUN_FRESH=1`). To see which copy is being used, set `EZRUN_DEBUG=1`.
 
 Usage inside a menu file:
 
@@ -245,6 +261,12 @@ committed to a repository, so a release `.zip` is always 404 there. It *is* used
 for the geo data files (which are committed to the `release` branch) and as the
 base for a user-supplied raw link.
 
+`xray_download_release` shows a **live spinner per source** with a bounded
+timeout (`--connect-timeout 8 --max-time 120`). If every source fails it does
+**not** drop the user back to a silent failure: it offers the mirror picker and
+a single retry, then returns to the menu. This is what previously forced users
+to Ctrl+C out of the whole script when `github.com` was blocked.
+
 Menu option `[7]` therefore accepts three kinds of input:
 
 - `0` — auto (GitHub, then the two live mirrors).
@@ -266,17 +288,25 @@ then restarted `systemd-networkd`. Two things went wrong:
 
 Current behaviour (`lib/ipv6.sh`):
 
-- The setting is written to a **drop-in** `/etc/sysctl.d/99-ezrun-ipv6.conf`
-  (`all`, `default` = value, `lo` = 0 so `::1` keeps working). Legacy lines are
-  removed from `/etc/sysctl.conf`; other settings there are left untouched.
-- `sysctl --system` applies it. **No network restart on the happy path.**
-- `ipv6_ipv4_ok` requires a default route and then a TCP connection
-  (`curl` → `/dev/tcp` → `ping`), so blocked ICMP no longer triggers a rollback.
+- The setting is written to a **drop-in** `/etc/sysctl.d/zz-ezrun-ipv6.conf`
+  (`all`, `default` = value, `lo` = 0 so `::1` keeps working). The `zz-` prefix
+  sorts **after** every other drop-in (cloud-init, `99-*`, …), so our value is
+  the one that wins on `sysctl --system`. The old `99-ezrun-ipv6.conf` is
+  removed, and legacy lines are stripped from `/etc/sysctl.conf`.
+- The value is applied with `sysctl -w` **and** `sysctl --system`, then
+  re-asserted with `sysctl -w` afterwards (cloud-init can re-apply its own value
+  during `--system`). **No network restart on the happy path.**
+- `ipv6_ipv4_ok` is **local-only**: a default route plus a global IPv4 address.
+  It never touches the internet, so blocked ICMP/TCP can no longer trigger a
+  false rollback.
 - `ipv6_reload_network` is a **recovery-only** step, used when the IPv4 check
   actually fails.
+- `ipv6_cancel_rollback` runs at the **start** of every change and removes any
+  leftover `ezrun-ipv6-rollback.timer`/`.service`. A timer armed in an earlier
+  attempt firing three minutes later is the main reason the setting looked like
+  it "rolled back" by itself.
 - The 3-minute dead-man timer is **opt-in** (`Arm the 3-minute auto-rollback?
-  [y/N]`). It is no longer armed automatically, because that timer is what made
-  the setting appear to "roll back" on its own.
+  [y/N]`) and is never armed automatically.
 - Disabling is refused when the SSH session is over IPv6, when `sshd` listens on
   IPv6 only, or when the server has no global IPv4 address.
 

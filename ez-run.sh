@@ -15,7 +15,7 @@
 # =============================================================================
 set -o pipefail
 
-EZRUN_VERSION="0.2.0"
+EZRUN_VERSION="0.2.1"
 
 EZRUN_REPO_OWNER="sirpasha"
 EZRUN_REPO_NAME="ez-run"
@@ -38,6 +38,8 @@ EZRUN_CACHE_DIR="${EZRUN_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/ez-run}"
 EZRUN_CACHE_TTL="${EZRUN_CACHE_TTL:-86400}"
 EZRUN_OFFLINE="${EZRUN_OFFLINE:-0}"
 EZRUN_NO_STATUS="${EZRUN_NO_STATUS:-0}"
+EZRUN_FRESH="${EZRUN_FRESH:-0}"
+EZRUN_DEBUG="${EZRUN_DEBUG:-0}"
 
 _RAW_BASE="https://raw.githubusercontent.com/${EZRUN_REPO_OWNER}/${EZRUN_REPO_NAME}/refs/heads/${EZRUN_REPO_BRANCH}"
 
@@ -98,9 +100,33 @@ _ezrun_dl_path() {
 _ezrun_cache_fresh() {
   local f="$1" mtime now
   [ -f "$f" ] || return 1
+  # A version bump marks every cached module stale, so a pushed fix is fetched
+  # again instead of being served from a 24h-old copy.
+  [ "${EZRUN_CACHE_STALE:-0}" = "1" ] && return 1
   mtime=$(stat -c %Y "$f" 2>/dev/null || echo 0)
   now=$(date +%s)
   [ $((now - mtime)) -lt "$EZRUN_CACHE_TTL" ]
+}
+
+# Invalidate the module cache when the entry-point version changes.
+#
+# This is what makes a pushed fix actually reach the user. Without it a module
+# cached 24h ago keeps running, the fix appears to "not work", and the only
+# cure is a manual `rm -rf ~/.cache/ez-run`.
+#
+# The cache is NOT deleted: it is only marked stale, so every module is
+# re-downloaded while the old copy stays available as the last-resort fallback
+# in ezrun_load step 5. Deleting it would leave a blocked server with nothing.
+_ezrun_cache_sync() {
+  local vf="$EZRUN_CACHE_DIR/.version" cur=""
+  [ -n "$EZRUN_CACHE_DIR" ] && [ "$EZRUN_CACHE_DIR" != "/" ] || return 0
+  [ -f "$vf" ] && cur=$(cat "$vf" 2>/dev/null)
+  [ "$cur" = "$EZRUN_VERSION" ] && return 0
+  EZRUN_CACHE_STALE=1
+  mkdir -p "$EZRUN_CACHE_DIR" 2>/dev/null
+  printf '%s' "$EZRUN_VERSION" > "$vf" 2>/dev/null
+  [ "$EZRUN_DEBUG" = "1" ] && echo "ez-run: cache marked stale for version $EZRUN_VERSION" >&2
+  return 0
 }
 
 # =============================================================================
@@ -114,25 +140,39 @@ ezrun_load() {
 
   local local_path="$EZRUN_ROOT/$rel"
   local cache_path="$EZRUN_CACHE_DIR/$rel"
+  local _dbg=""
+  [ "$EZRUN_DEBUG" = "1" ] && _dbg=1
 
   # 1) local checkout (development)
   if [ -f "$local_path" ]; then
     # shellcheck disable=SC1090
-    if . "$local_path"; then printf -v "$key" '%s' 1; return 0; fi
+    if . "$local_path"; then
+      printf -v "$key" '%s' 1
+      [ -n "$_dbg" ] && echo "ez-run: $rel <- local ($local_path)" >&2
+      return 0
+    fi
     return 1
   fi
 
-  # 2) fresh cache
-  if [ -f "$cache_path" ] && _ezrun_cache_fresh "$cache_path"; then
+  # 2) fresh cache (skipped when EZRUN_FRESH=1)
+  if [ "$EZRUN_FRESH" != "1" ] && [ -f "$cache_path" ] && _ezrun_cache_fresh "$cache_path"; then
     # shellcheck disable=SC1090
-    if . "$cache_path"; then printf -v "$key" '%s' 1; return 0; fi
+    if . "$cache_path"; then
+      printf -v "$key" '%s' 1
+      [ -n "$_dbg" ] && echo "ez-run: $rel <- cache ($cache_path)" >&2
+      return 0
+    fi
   fi
 
   # 3) offline mode: only the cache is allowed
   if [ "$EZRUN_OFFLINE" = "1" ]; then
     if [ -f "$cache_path" ]; then
       # shellcheck disable=SC1090
-      . "$cache_path" && { printf -v "$key" '%s' 1; return 0; }
+      . "$cache_path" && {
+        printf -v "$key" '%s' 1
+        [ -n "$_dbg" ] && echo "ez-run: $rel <- stale cache (offline)" >&2
+        return 0
+      }
     fi
     echo "ez-run: offline mode and '$rel' is not cached" >&2
     return 1
@@ -144,14 +184,22 @@ ezrun_load() {
   if _ezrun_dl_path "$rel" "$tmp"; then
     mv -f "$tmp" "$cache_path" 2>/dev/null
     # shellcheck disable=SC1090
-    if . "$cache_path"; then printf -v "$key" '%s' 1; return 0; fi
+    if . "$cache_path"; then
+      printf -v "$key" '%s' 1
+      [ -n "$_dbg" ] && echo "ez-run: $rel <- download" >&2
+      return 0
+    fi
   fi
   rm -f "$tmp" 2>/dev/null
 
   # 5) stale cache as a last resort
   if [ -f "$cache_path" ]; then
     # shellcheck disable=SC1090
-    . "$cache_path" && { printf -v "$key" '%s' 1; return 0; }
+    . "$cache_path" && {
+      printf -v "$key" '%s' 1
+      [ -n "$_dbg" ] && echo "ez-run: $rel <- stale cache (fallback)" >&2
+      return 0
+    }
   fi
 
   echo "ez-run: failed to load '$rel'" >&2
@@ -161,6 +209,12 @@ ezrun_load() {
 # =============================================================================
 #  Entry point
 # =============================================================================
+# --fresh: ignore the module cache for this run (useful right after an update).
+if [ "${1:-}" = "--fresh" ]; then
+  EZRUN_FRESH=1
+  shift
+fi
+
 case "${1:-}" in
   -v|--version)
     echo "ez-run $EZRUN_VERSION"
@@ -175,12 +229,15 @@ Usage: sudo ./ez-run.sh [option]
 Options:
   -h, --help      show this help
   -v, --version   show the version
+  --fresh         ignore the module cache for this run
 
 Environment:
   EZRUN_REPO_RAW     override the primary download base
   EZRUN_CACHE_DIR    module cache directory (default: ~/.cache/ez-run)
   EZRUN_CACHE_TTL    cache lifetime in seconds (default: 86400)
   EZRUN_OFFLINE=1    never download, use the cache only
+  EZRUN_FRESH=1      same as --fresh
+  EZRUN_DEBUG=1      print where each module was loaded from
   EZRUN_HTTP_PROXY   proxy used for module downloads
   EZRUN_NO_STATUS=1  hide the Xray status line under the title
 EOF
@@ -189,6 +246,7 @@ EOF
 esac
 
 _ezrun_autoproxy
+_ezrun_cache_sync
 
 ezrun_load lib/common.sh || { echo "ez-run: cannot load lib/common.sh" >&2; exit 1; }
 ezrun_load lib/net.sh    || { echo "ez-run: cannot load lib/net.sh" >&2; exit 1; }
