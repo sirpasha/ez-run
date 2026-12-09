@@ -3,7 +3,7 @@
  
  #### 💻 Copy and Run...
  ~~~
- sudo bash -c "$(curl -sL https://raw.githubusercontent.com/sirpasha/ez-run/refs/heads/master/ez-run.sh)"
+ curl -fsSL https://raw.githubusercontent.com/sirpasha/ez-run/main/ez-run.sh -o ez-run.sh
  ~~~
 
 #### ☑️ To-Do
