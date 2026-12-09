@@ -355,6 +355,7 @@ system_settings () {
     echo -e "${YELLOW} [7] → ${NC} Certificate Management"
     echo -e "${YELLOW} [8] → ${NC} Network Information"
     echo -e "${YELLOW} [9] → ${NC} Install Softwares"
+    echo -e "${YELLOW} [10] → ${NC} IPv6 Settings"
     footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -p "Select an Item: " item
@@ -403,6 +404,10 @@ system_settings () {
       clear
         install_software
         ;;
+      10)
+      clear
+        ipv6_menu
+        ;;
       0)
         break
       ;;
@@ -411,6 +416,113 @@ system_settings () {
         read -p "Press Enter to continue..."
         ;;
   esac
+  done
+}
+
+ipv6_status() {
+  local val
+  val=$(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null)
+  if [ "$val" = "1" ]; then
+    echo -e "${RED}Disabled${NC}"
+  elif [ "$val" = "0" ]; then
+    echo -e "${GREEN}Enabled${NC}"
+  else
+    echo -e "${YELLOW}Unknown${NC}"
+  fi
+}
+
+ipv6_ping_test() {
+  echo -e "\n${YELLOW}Running IPv6 connectivity tests...${NC}"
+  local targets=("2606:4700:4700::1111" "2001:4860:4860::8888" "ipv6.google.com")
+  local ok=0
+  for t in "${targets[@]}"; do
+    printf " ping6 %-24s → " "$t"
+    if ping6 -c 2 -W 2 "$t" > /dev/null 2>&1; then
+      echo -e "${GREEN}OK${NC}"
+      ((ok++))
+    else
+      echo -e "${RED}FAILED${NC}"
+    fi
+  done
+  echo ""
+  if [ "$ok" -eq 0 ]; then
+    echo -e "${RED}No IPv6 connectivity detected.${NC}"
+  else
+    echo -e "${GREEN}$ok/${#targets[@]} IPv6 targets reachable.${NC}"
+  fi
+}
+
+ipv6_set() {
+  local state="$1"   # disable | enable
+  local value
+  if [ "$state" = "disable" ]; then
+    value=1
+  else
+    value=0
+  fi
+
+  local conf="/etc/sysctl.conf"
+  sudo cp "$conf" "${conf}.bak" &> /dev/null
+
+  # Remove any previous lines we manage, then append the new value.
+  sudo sed -i '/^net\.ipv6\.conf\.all\.disable_ipv6/d; /^net\.ipv6\.conf\.default\.disable_ipv6/d; /^net\.ipv6\.conf\.lo\.disable_ipv6/d' "$conf"
+  {
+    echo "net.ipv6.conf.all.disable_ipv6 = $value"
+    echo "net.ipv6.conf.default.disable_ipv6 = $value"
+    echo "net.ipv6.conf.lo.disable_ipv6 = $value"
+  } | sudo tee -a "$conf" > /dev/null
+
+  # Apply immediately without reboot.
+  sudo sysctl -w net.ipv6.conf.all.disable_ipv6=$value > /dev/null
+  sudo sysctl -w net.ipv6.conf.default.disable_ipv6=$value > /dev/null
+  sudo sysctl -w net.ipv6.conf.lo.disable_ipv6=$value > /dev/null
+
+  if [ "$state" = "disable" ]; then
+    echo -e "${GREEN}IPv6 disabled in $conf and applied.${NC}"
+  else
+    echo -e "${GREEN}IPv6 enabled in $conf and applied.${NC}"
+  fi
+  echo -e "${YELLOW}Current status:${NC} $(ipv6_status)"
+}
+
+ipv6_menu () {
+  while true; do
+    clear
+    title_box "🌐 IPv6 Settings"
+    echo -e "${YELLOW}Current status:${NC} $(ipv6_status)"
+    echo ""
+    echo -e "${YELLOW} [1] → ${NC} Disable IPv6"
+    echo -e "${YELLOW} [2] → ${NC} Enable IPv6"
+    echo -e "${YELLOW} [3] → ${NC} Test IPv6 Connectivity (ping)"
+    footer_box
+    echo -e "${RED} [0] →   Previous Menu${NC}"
+    read -p "Select an Item: " item
+    case $item in
+      1)
+        clear
+        ipv6_set disable
+        ipv6_ping_test
+        read -p "Press Enter to continue..."
+        ;;
+      2)
+        clear
+        ipv6_set enable
+        ipv6_ping_test
+        read -p "Press Enter to continue..."
+        ;;
+      3)
+        clear
+        ipv6_ping_test
+        read -p "Press Enter to continue..."
+        ;;
+      0)
+        break
+      ;;
+      *)
+        echo "Wrong Choice!"
+        read -p "Press Enter to continue..."
+        ;;
+    esac
   done
 }
 
