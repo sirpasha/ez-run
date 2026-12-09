@@ -13,8 +13,6 @@ xray_menu() {
       echo -e " Version : ${GREEN}$(xray version 2>/dev/null | head -n1)${NC}"
     else
       echo -e " Version : ${RED}not installed${NC}"
-      echo -e " ${BLUE}ℹ  Optional: install Xray-core only if this server needs a proxy${NC}"
-      echo -e " ${BLUE}   to reach the internet (e.g. blocked servers). SSH is never affected.${NC}"
     fi
     if [ -f "$XRAY_META_FILE" ]; then
       echo -e " Config  : ${YELLOW}$(sudo cat "$XRAY_META_FILE" 2>/dev/null)${NC}"
@@ -24,7 +22,7 @@ xray_menu() {
     if xray_installed; then
       echo -e "${YELLOW} [1] → ${NC} Update / Reinstall Xray-core"
     else
-      echo -e "${GREEN} [1] → ${NC} ${GREEN}Install Xray-core (optional)${NC}"
+      echo -e "${YELLOW} [1] → ${NC} Install Xray-core"
     fi
     echo -e "${YELLOW} [2] → ${NC} Set config link (paste)"
     echo -e "${YELLOW} [3] → ${NC} Connect (background)"
@@ -33,6 +31,9 @@ xray_menu() {
     echo -e "${YELLOW} [6] → ${NC} Show proxy env (manual use)"
     echo -e "${YELLOW} [7] → ${NC} Download source (mirror for blocked servers)"
     echo -e "${YELLOW} [8] → ${NC} Uninstall Xray-core"
+    echo ""
+    echo -e " ${BLUE}ℹ  Optional: install Xray-core only if this server needs a proxy${NC}"
+    echo -e " ${BLUE}   to reach the internet (e.g. blocked servers). SSH is never affected.${NC}"
     footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -r -p "Select an Item: " item

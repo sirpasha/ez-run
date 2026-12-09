@@ -332,6 +332,36 @@ sudo rm -f /var/lib/ezrun/ip.*
 - `sudo` is used inline; do not require the whole script to run as root.
 - Keep functions side-effect free at source time (no commands at file scope).
 
+### Menu layout rules
+
+- **Every item uses the exact same style, colour and size**:
+  `echo -e "${YELLOW} [N] → ${NC}  Label"`. Never colour one item differently
+  (no green/blue "special" entries) — it looks broken and unreadable.
+- **No explanatory text above the items.** The screen under the header is only
+  the item list. Any `ℹ` note belongs *below* the items, just above
+  `footer_box`, so the user sees it after the menu, not before it.
+- An item may be **set apart** with a single blank line (e.g. Xray Core is last
+  and separated), but its style must stay identical to the rest.
+- The main menu order is: System Settings, Mirrors, Tunnels, Reverse Tunnels,
+  Panels, Health Check, Firewall (coming soon), then a blank line and Xray Core.
+
+### Never block the UI silently
+
+Any operation that can take more than ~1 second **must** show progress:
+
+- Use `run_loading "Message" command args...` for commands whose output is not
+  needed (it shows a spinner, elapsed time, and the last lines on failure).
+- If you need the command's **stdout** (e.g. a measured score), do not use
+  `run_loading` — it redirects stdout to a log. Write a small spinner helper
+  that sends the spinner to **stderr** and the value to **stdout**, so
+  `value=$(helper)` stays clean. See `_dns_try_spin` in `lib/dns.sh`.
+- DNS apply/verify/auto-select all use spinners now. `dns_works` deliberately
+  does **not** use a TCP/53 probe: that succeeds even when the resolver is
+  broken, which would mask a bad config and prevent the rollback.
+- On startup, `net_wait_ip_info` prints
+  `Please wait, we are getting IP info...` (bounded, with elapsed seconds) so
+  the first IP lookup never looks like a freeze.
+
 ---
 
 ## 9. Testing

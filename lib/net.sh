@@ -155,16 +155,20 @@ net_wait_ip_info() {
   # Kick off the lookup in the background (it writes the cache when done).
   ( server_public_ip > /dev/null 2>&1 < /dev/null ) &
 
+  echo ""
   while [ "$i" -lt $((max * 10)) ]; do
     if _net_ip_ready; then
       printf '\r\033[K'
+      echo -e "${GREEN}✔${NC} IP info received."
       return 0
     fi
-    printf '\r\033[K%s Please wait, we are getting IP info...' "${BLUE}[${spin:i%4:1}]${NC}"
+    printf '\r\033[K  %s Please wait, we are getting IP info... (%ss)' \
+      "${BLUE}[${spin:i%4:1}]${NC}" "$((i / 10))"
     sleep 0.1
     i=$((i + 1))
   done
   printf '\r\033[K'
+  echo -e "${YELLOW}  IP lookup is slow; the menu will open and fill it in shortly.${NC}"
   return 1
 }
 
