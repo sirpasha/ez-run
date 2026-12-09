@@ -500,8 +500,18 @@ install_software () {
               echo -e "${BLUE}Installing curl...${NC}"
               apt install curl > /dev/null
             fi
-            curl -fsSL https://get.docker.com | sh > /dev/null
-            docker -v
+            if ! getent hosts get.docker.com > /dev/null 2>&1; then
+              echo -e "${RED}Warning: get.docker.com could not be resolved. Set DNS first (System Settings → DNS Settings).${NC}"
+            fi
+            if curl -fsSL https://get.docker.com -o /tmp/get-docker.sh; then
+              sh /tmp/get-docker.sh > /dev/null
+              rm -f /tmp/get-docker.sh
+              docker -v
+            else
+              rm -f /tmp/get-docker.sh
+              echo -e "${RED}Failed to download the Docker install script (HTTP 403 / blocked).${NC}"
+              echo -e "${YELLOW}Fix: go to System Settings → DNS Settings, pick a working DNS, then retry.${NC}"
+            fi
         fi
         read -p "Press Enter to conitnue..."
         ;;
@@ -876,65 +886,94 @@ fix_hosts_entry() {
   echo -e "Host file OK!"
 }
 
+apply_nameservers() {
+  local servers=("$@")
+
+  sudo chattr -i /etc/resolv.conf &> /dev/null
+
+  # On Ubuntu/Debian /etc/resolv.conf is usually a symlink to the systemd-resolved
+  # stub. Writing to it does nothing, so replace it with a real file first.
+  if [ -L /etc/resolv.conf ]; then
+    local target
+    target=$(readlink -f /etc/resolv.conf)
+    if [ -n "$target" ] && [ -f "$target" ]; then
+      sudo cp -a "$target" "${target}.bak" &> /dev/null
+    fi
+    sudo rm -f /etc/resolv.conf
+    sudo touch /etc/resolv.conf
+    echo -e "${YELLOW}[INFO]: /etc/resolv.conf was a symlink; replaced with a real file.${NC}"
+  fi
+
+  {
+    for s in "${servers[@]}"; do
+      echo "nameserver $s"
+    done
+    echo "options timeout:2 attempts:2"
+  } | sudo tee /etc/resolv.conf > /dev/null
+
+  sudo chattr +i /etc/resolv.conf &> /dev/null
+
+  # Restart the local resolver and flush its cache so the new DNS is used at once.
+  if systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved\.service'; then
+    sudo systemctl restart systemd-resolved &> /dev/null
+    command -v resolvectl > /dev/null && sudo resolvectl flush-caches &> /dev/null
+    echo -e "${YELLOW}[INFO]: systemd-resolved restarted and cache flushed.${NC}"
+  fi
+  if systemctl list-unit-files 2>/dev/null | grep -q '^dnsmasq\.service'; then
+    sudo systemctl restart dnsmasq &> /dev/null
+    echo -e "${YELLOW}[INFO]: dnsmasq restarted.${NC}"
+  fi
+  if systemctl list-unit-files 2>/dev/null | grep -q '^nscd\.service'; then
+    sudo systemctl restart nscd &> /dev/null
+  fi
+}
+
+verify_dns() {
+  echo -e "\n${YELLOW}Verifying DNS resolution...${NC}"
+  if getent hosts get.docker.com > /dev/null 2>&1; then
+    echo -e "${GREEN}DNS OK: get.docker.com resolved.${NC}"
+  else
+    echo -e "${RED}DNS check failed: get.docker.com did not resolve.${NC}"
+  fi
+}
+
 changeDNS() {
   rec="$1"
   fix_hosts_entry
   if [ "$rec" = "googlecf" ]; then
-    sudo chattr -i /etc/resolv.conf &> /dev/null
-    printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" | sudo tee /etc/resolv.conf > /dev/null
-    sudo chattr +i /etc/resolv.conf &> /dev/null
+    apply_nameservers 8.8.8.8 1.1.1.1
     echo -e "${GREEN}Google + Cloudflare Chosen.${NC}"
-    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
   fi
   if [ "$rec" = "shecan" ]; then
-    sudo chattr -i /etc/resolv.conf &> /dev/null
-    printf "nameserver 185.51.200.2\nnameserver 178.22.122.100\n" | sudo tee /etc/resolv.conf > /dev/null
-    sudo chattr +i /etc/resolv.conf &> /dev/null
+    apply_nameservers 185.51.200.2 178.22.122.100
     echo -e "${GREEN}Shecan Chosen.${NC}"
-    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
   fi
   if [ "$rec" = "googleonly" ]; then
-    sudo chattr -i /etc/resolv.conf &> /dev/null
-    printf "nameserver 8.8.8.8\nnameserver 8.8.4.4\n" | sudo tee /etc/resolv.conf > /dev/null
-    sudo chattr +i /etc/resolv.conf &> /dev/null
+    apply_nameservers 8.8.8.8 8.8.4.4
     echo -e "${GREEN}Google Chosen.${NC}"
-    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
   fi
   if [ "$rec" = "cfonly" ]; then
-    sudo chattr -i /etc/resolv.conf &> /dev/null
-    printf "nameserver 1.1.1.1\nnameserver 1.0.0.1\n" | sudo tee /etc/resolv.conf > /dev/null
-    sudo chattr +i /etc/resolv.conf &> /dev/null
+    apply_nameservers 1.1.1.1 1.0.0.1
     echo -e "${GREEN}Cloudflare Chosen.${NC}"
-    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
   fi
   if [ "$rec" = "online403" ]; then
-    sudo chattr -i /etc/resolv.conf &> /dev/null
-    printf "nameserver 194.5.205.205\nnameserver 23.239.26.16\n" | sudo tee /etc/resolv.conf > /dev/null
-    sudo chattr +i /etc/resolv.conf &> /dev/null
+    apply_nameservers 194.5.205.205 23.239.26.16
     echo -e "${GREEN}Online 403 Chosen.${NC}"
-    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
   fi
   if [ "$rec" = "radargame" ]; then
-    sudo chattr -i /etc/resolv.conf &> /dev/null
-    printf "nameserver 10.202.10.10\nnameserver 10.202.10.11\n" | sudo tee /etc/resolv.conf > /dev/null
-    sudo chattr +i /etc/resolv.conf &> /dev/null
+    apply_nameservers 10.202.10.10 10.202.10.11
     echo -e "${GREEN}Radar Game Chosen.${NC}"
-    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
   fi
   if [ "$rec" = "begzar" ]; then
-    sudo chattr -i /etc/resolv.conf &> /dev/null
-    printf "nameserver 185.55.226.26\nnameserver 185.55.226.25\n" | sudo tee /etc/resolv.conf > /dev/null
-    sudo chattr +i /etc/resolv.conf &> /dev/null
+    apply_nameservers 185.55.226.26 185.55.226.25
     echo -e "${GREEN}Begzar Chosen.${NC}"
-    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
   fi
   if [ "$rec" = "pishgaman" ]; then
-    sudo chattr -i /etc/resolv.conf &> /dev/null
-    printf "nameserver 5.202.100.100\nnameserver 5.202.100.101\n" | sudo tee /etc/resolv.conf > /dev/null
-    sudo chattr +i /etc/resolv.conf &> /dev/null
+    apply_nameservers 5.202.100.100 5.202.100.101
     echo -e "${GREEN}Pishgaman Chosen.${NC}"
-    echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
   fi
+  echo -e "\nCurrent nameservers:" && grep nameserver /etc/resolv.conf
+  verify_dns
 }
 
 unlock_resolv() {
