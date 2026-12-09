@@ -12,7 +12,7 @@ BLUE='\033[0;34m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
-EZRUN_VERSION="${EZRUN_VERSION:-0.1.0}"
+EZRUN_VERSION="${EZRUN_VERSION:-0.2.0}"
 
 # ---------------------------------------------------------------------------
 #  Terminal helpers
@@ -25,7 +25,8 @@ _ezrun_term_width() {
   printf '%s' "$w"
 }
 
-# Draw a title box, then the Xray status line (unless disabled).
+# Draw a title box. When the status line is enabled, the Xray state is drawn as
+# a separate row inside the same frame (title_box closes the box in that case).
 title_box() {
   local title="$1"
   local width inner title_len guess left_pad right_pad top_line
@@ -41,10 +42,12 @@ title_box() {
 
   echo -e "${BLUE}┌${top_line}┐${NC}"
   printf '│%*s%s%*s│\n' "$left_pad" '' "$title" "$right_pad" ''
-  echo -e "${BLUE}└${top_line}┘${NC}"
 
   if [ "${EZRUN_NO_STATUS:-0}" != "1" ] && declare -F xray_status_line > /dev/null 2>&1; then
+    echo -e "${BLUE}├${top_line}┤${NC}"
     xray_status_line
+  else
+    echo -e "${BLUE}└${top_line}┘${NC}"
   fi
 }
 

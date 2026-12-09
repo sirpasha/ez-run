@@ -38,13 +38,14 @@ README.md                 # user-facing docs
 lib/
   common.sh               # colors, boxes, spinner, run_loading, fetch helpers
   net.sh                  # public IP detection, proxy-aware HTTP, Xray status line
-  xray.sh                 # Xray-core install / link parsing / connect
+  xray.sh                 # Xray-core release install / link parsing / connect
   mirrors.sh              # APT / npm / pip / yarn / docker mirrors
   dns.sh                  # DNS profiles, auto-select, resolv.conf handling
   system.sh               # update, hostname, timezone, password, certs, net info
   ipv6.sh                 # IPv6 enable/disable + connectivity test
   panels.sh               # 3X-UI, X-UI, Marzban, PasarGuard
   backhaul.sh             # Backhaul install + server/client config builders
+  health.sh               # service / ping / DNS / disk / RAM-CPU / proxy checks
 menus/
   main.sh                 # main_menu
   xray.sh                 # xray_menu
@@ -57,6 +58,7 @@ menus/
   tunnels.sh              # tunnels_menu
   reverse_tunnels.sh      # reverse_tunnels_menu
   backhaul.sh             # backhaul_menu
+  health.sh               # health_menu
 ```
 
 ### Function map (where to look)
@@ -65,13 +67,14 @@ menus/
 |---|---|
 | Box drawing, colors, spinner, `run_loading`, `fetch_fresh` | `lib/common.sh` |
 | IP shown in the header, proxy detection, `xray_status_line` | `lib/net.sh` |
-| Xray install/connect/link parsing | `lib/xray.sh` |
+| Xray install (release zip + systemd unit), connect, link parsing | `lib/xray.sh` |
 | Mirror lists and apply functions | `lib/mirrors.sh` |
 | DNS profiles / auto-select | `lib/dns.sh` |
 | apt update, hostname, timezone, password, certbot, network info | `lib/system.sh` |
 | IPv6 sysctl logic | `lib/ipv6.sh` |
 | Panel installers | `lib/panels.sh` |
 | Backhaul binary + toml/systemd generation | `lib/backhaul.sh` |
+| Health checks (service, ping, DNS, disk, RAM/CPU, proxy) | `lib/health.sh` |
 | Backhaul menu, role picker, transport pickers | `menus/backhaul.sh` |
 | Menu text / numbering / navigation | `menus/*.sh` |
 
@@ -83,7 +86,7 @@ menus/
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `EZRUN_VERSION` | `0.1.0` | shown in the footer |
+| `EZRUN_VERSION` | `0.2.0` | shown in the footer |
 | `EZRUN_ROOT` | dir of `ez-run.sh` (only if it is a real checkout) | where local modules are looked up; empty when piped via `bash -c` |
 | `EZRUN_REPO_RAW` | GitHub raw base | override the primary download base |
 | `EZRUN_CACHE_DIR` | `~/.cache/ez-run` | downloaded module cache |
@@ -193,6 +196,27 @@ These rules exist because of a real bug (see §7). They are mandatory.
 `https://ipinfo.io/ip`, `https://api.my-ip.io/ip`, then the local route
 (`ip -4 route get 1.1.1.1` → `src` field). If all fail the value is `unknown`.
 
+### Xray-core install — no install script
+
+`xray_install` does **not** run `XTLS/Xray-install`. It downloads the release
+asset directly and installs it as a systemd service, so a server that cannot
+reach `github.com` can still be set up:
+
+1. `xray_arch` maps `uname -m` to the asset suffix (`64`, `arm64-v8a`, …).
+2. `xray_download_release` tries, in order: the saved mirror
+   (`$XRAY_STATE_DIR/xray.mirror`, set via menu option `[7]`), then
+   `https://github.com/XTLS/Xray-core/releases/latest/download`, then
+   `ghproxy.net`, `gh-proxy.com`, `ghfast.top`, `github.moeyy.xyz`.
+   The download is accepted only if it starts with `PK` (a real zip).
+3. `unzip` extracts `xray` → `/usr/local/bin/xray` (mode 755).
+4. `xray_fetch_geo_files` best-effort downloads `geoip.dat` / `geosite.dat`
+   into `/usr/local/share/xray` (never fatal — our configs use no geo rules).
+5. `xray_write_service` writes `/etc/systemd/system/xray.service`
+   (`ExecStart=/usr/local/bin/xray run -config /usr/local/etc/xray/config.json`).
+
+`xray_uninstall` removes the unit, the binary, the share dir and the state files
+— it never calls a remote script.
+
 ---
 
 ## 7. The 403 HTML bug (root cause and fix)
@@ -203,6 +227,10 @@ These rules exist because of a real bug (see §7). They are mandatory.
 ○ Xray: disconnected  IP:
 <html><head><title>403 Forbidden</title>...
 ```
+
+The status row is now drawn inside the `title_box` frame as
+`● Xray: connected │ IP: <ip>` (or `○ Xray: disconnected │ IP: <ip>`), so the
+header stays compact and the IP is visually separated from the state.
 
 **Root cause:** `server_public_ip()` ran `curl -s` (no `-f`). When the endpoint
 returned `403 Forbidden`, the HTML body was assigned to `ip`. The `_is_ip` check

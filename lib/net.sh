@@ -182,15 +182,27 @@ xray_proxy_ip_cached() {
 }
 
 # ---------------------------------------------------------------------------
-#  Status line printed under every title_box
+#  Status row — drawn inside the title_box frame (see title_box in common.sh).
+#  Deliberately short: the Xray state and the IP, separated by a thin bar.
 # ---------------------------------------------------------------------------
 xray_status_line() {
-  local ip
+  local ip w inner plain colored pad bottom
+  w=$(_ezrun_term_width)
+  inner=$((w - 2))
+  bottom=$(printf '─%.0s' $(seq 1 "$inner"))
+
   if xray_is_running; then
     ip=$(xray_proxy_ip_cached)
-    echo -e "${GREEN}● Xray: CONNECTED${NC}  ${GREEN}IP: $ip${NC}"
+    plain=" ● Xray: connected  │  IP: $ip"
+    colored="${GREEN} ● Xray: connected${NC}  ${NC}│${NC}  ${GREEN}IP: $ip${NC}"
   else
     ip=$(server_public_ip_cached)
-    echo -e "${NC}○ Xray: disconnected  IP: $ip${NC}"
+    plain=" ○ Xray: disconnected  │  IP: $ip"
+    colored="${NC} ○ Xray: disconnected${NC}  ${NC}│${NC}  ${NC}IP: $ip${NC}"
   fi
+
+  pad=$((inner - ${#plain}))
+  [ "$pad" -lt 0 ] && pad=0
+  printf '%b│%b%*s%b│%b\n' "$BLUE" "$colored" "$pad" "" "$BLUE" "$NC"
+  echo -e "${BLUE}└${bottom}┘${NC}"
 }

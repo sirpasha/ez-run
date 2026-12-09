@@ -8,34 +8,24 @@ main_menu() {
     clear
     title_box "🚀 Main Menu"
 
-    # ── Xray Core: optional, visually separated so it stands out ──
-    local xr_div xr_w
-    xr_w=$(_ezrun_term_width)
-    xr_div=$(printf '═%.0s' $(seq 1 $((xr_w - 2))))
+    # ── Xray Core: same style as the other items, just set apart ──
+    local xr_state
     if xray_is_running; then
-      echo -e "${GREEN}${xr_div}${NC}"
-      echo -e "${GREEN} 🛰️  [1] Xray Core  ● CONNECTED  →  $(xray_proxy_ip_cached)${NC}"
-      echo -e "${GREEN}     Downloads are routed through your config.${NC}"
-      echo -e "${GREEN}${xr_div}${NC}"
+      xr_state="${GREEN}● connected${NC}"
     elif xray_installed; then
-      echo -e "${YELLOW}${xr_div}${NC}"
-      echo -e "${YELLOW} 🛰️  [1] Xray Core  ○ installed, not connected${NC}"
-      echo -e "${YELLOW}     Open it to set a config link and connect.${NC}"
-      echo -e "${YELLOW}${xr_div}${NC}"
+      xr_state="${YELLOW}○ not connected${NC}"
     else
-      echo -e "${BLUE}${xr_div}${NC}"
-      echo -e "${BLUE} 🛰️  [1] Xray Core  (optional) — install & route downloads${NC}"
-      echo -e "${BLUE}     Useful on blocked servers. SSH is never affected.${NC}"
-      echo -e "${BLUE}     Skip it if this server has direct internet access.${NC}"
-      echo -e "${BLUE}${xr_div}${NC}"
+      xr_state="${NC}○ not installed${NC}"
     fi
+    echo -e "${YELLOW} [1] → ${NC}  🛰️  Xray Core  ${xr_state}"
     echo ""
     echo -e "${YELLOW} [2] → ${NC}  💻 System Settings"
     echo -e "${YELLOW} [3] → ${NC}  🪞 Mirrors"
     echo -e "${YELLOW} [4] → ${NC}  🚇 Tunnels"
     echo -e "${YELLOW} [5] → ${NC}  🚇 Reverse Tunnels"
     echo -e "${YELLOW} [6] → ${NC}  📅 Panels"
-    echo -e "${YELLOW} [7] → ${NC}  🧱 Firewall & Security [Coming soon!]"
+    echo -e "${YELLOW} [7] → ${NC}  🩺 Health Check"
+    echo -e "${YELLOW} [8] → ${NC}  🧱 Firewall & Security [Coming soon!]"
     footer_box
     echo -e "${RED} [0] →   Exit${NC}"
     read -r -p "Select an Item: " item
@@ -47,7 +37,8 @@ main_menu() {
       4) clear; ezrun_load menus/tunnels.sh && tunnels_menu ;;
       5) clear; ezrun_load menus/reverse_tunnels.sh && reverse_tunnels_menu ;;
       6) clear; ezrun_load menus/panels.sh && panels_menu ;;
-      7) clear; echo -e "Coming soon...!"; ezrun_pause ;;
+      7) clear; ezrun_load menus/health.sh && health_menu ;;
+      8) clear; echo -e "Coming soon...!"; ezrun_pause ;;
       0) clear; echo -e "${YELLOW}Goodbye!${NC}"; break ;;
       *) echo "Wrong Choice!"; ezrun_pause ;;
     esac

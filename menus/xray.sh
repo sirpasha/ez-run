@@ -10,23 +10,16 @@ xray_menu() {
     clear
     title_box "🛰️  Xray Core"
     if xray_installed; then
-      echo -e " Version  : ${GREEN}$(xray version 2>/dev/null | head -n1)${NC}"
+      echo -e " Version : ${GREEN}$(xray version 2>/dev/null | head -n1)${NC}"
     else
-      echo -e " Version  : ${RED}not installed${NC}"
+      echo -e " Version : ${RED}not installed${NC}"
       echo -e " ${BLUE}ℹ  Optional: install Xray-core only if this server needs a proxy${NC}"
       echo -e " ${BLUE}   to reach the internet (e.g. blocked servers). SSH is never affected.${NC}"
     fi
-    if xray_is_running; then
-      echo -e " Status   : ${GREEN}CONNECTED${NC}"
-      echo -e " Out IP   : ${GREEN}$(xray_proxy_ip_cached)${NC}"
-    else
-      echo -e " Status   : ${NC}disconnected${NC}"
-      echo -e " Server IP: ${NC}$(server_public_ip_cached)${NC}"
-    fi
     if [ -f "$XRAY_META_FILE" ]; then
-      echo -e " Config   : ${YELLOW}$(sudo cat "$XRAY_META_FILE" 2>/dev/null)${NC}"
+      echo -e " Config  : ${YELLOW}$(sudo cat "$XRAY_META_FILE" 2>/dev/null)${NC}"
     fi
-    echo -e " Local    : SOCKS 127.0.0.1:$XRAY_SOCKS_PORT | HTTP 127.0.0.1:$XRAY_HTTP_PORT"
+    echo -e " Local   : SOCKS 127.0.0.1:$XRAY_SOCKS_PORT | HTTP 127.0.0.1:$XRAY_HTTP_PORT"
     echo ""
     if xray_installed; then
       echo -e "${YELLOW} [1] → ${NC} Update / Reinstall Xray-core"
@@ -38,7 +31,8 @@ xray_menu() {
     echo -e "${YELLOW} [4] → ${NC} Disconnect"
     echo -e "${YELLOW} [5] → ${NC} Test connection"
     echo -e "${YELLOW} [6] → ${NC} Show proxy env (manual use)"
-    echo -e "${YELLOW} [7] → ${NC} Uninstall Xray-core"
+    echo -e "${YELLOW} [7] → ${NC} Download source (mirror for blocked servers)"
+    echo -e "${YELLOW} [8] → ${NC} Uninstall Xray-core"
     footer_box
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -r -p "Select an Item: " item
@@ -49,7 +43,8 @@ xray_menu() {
       4) xray_disconnect; ezrun_pause ;;
       5) xray_test; ezrun_pause ;;
       6) xray_show_env; ezrun_pause ;;
-      7) xray_uninstall; ezrun_pause ;;
+      7) xray_set_mirror; ezrun_pause ;;
+      8) xray_uninstall; ezrun_pause ;;
       0) break ;;
       *) echo "Wrong Choice!"; ezrun_pause ;;
     esac

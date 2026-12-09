@@ -45,6 +45,7 @@ lib/
   ipv6.sh            # IPv6 enable/disable + connectivity test
   panels.sh          # 3X-UI, X-UI, Marzban, PasarGuard
   backhaul.sh        # Backhaul install + server/client config builders
+  health.sh          # service / ping / DNS / disk / RAM-CPU / proxy checks
 menus/
   main.sh            # main_menu
   xray.sh            # xray_menu
@@ -57,6 +58,7 @@ menus/
   tunnels.sh         # tunnels_menu
   reverse_tunnels.sh # reverse_tunnels_menu
   backhaul.sh        # backhaul_menu
+  health.sh          # health_menu
 ```
 
 Useful environment variables:
@@ -79,11 +81,13 @@ Useful environment variables:
 + Main Menu
    - [x] Loading indicator (spinner + elapsed time) for all internal operations
    - [x] Always downloads the latest script version (no CDN/proxy caching)
-   - [x] Dynamic header: green + proxy IP when Xray is connected, neutral + server IP when not
+   - [x] Compact header: Xray state and IP on one row inside the title frame, separated by a bar
    - [x] Header never blocks: IPs come from cache, refreshed in the background
    - [x] Fixed: 403 HTML page no longer shown as the IP (validated with `_is_ip`, cache sanitized)
-+ Xray Core (background proxy) — optional, highlighted as a separate block in the main menu
++ Xray Core (background proxy) — optional, listed like the other items in the main menu
    - [x] No forced first-run setup; install only if you want it (e.g. blocked servers)
+   - [x] Installs the release binary directly + a systemd unit (no remote install script)
+   - [x] Download source picker (GitHub, ghproxy, gh-proxy, ghfast, moeyy) for blocked servers
    - [x] After a fresh install it offers to paste a config link right away
    - [x] Paste a config link: vless://, vmess://, ss://, socks:// (plain or base64-wrapped)
    - [x] Transports: tcp, ws, grpc, h2 + TLS / REALITY
@@ -138,6 +142,14 @@ Useful environment variables:
    - [ ] Marzneshin
    - [x] S-UI By Alireza0
    - [x] PasarGuard [TimescaleDB, PostgreSQL, MySQL, MariaDB, SQLite]
+ + Health Check
+   - [x] One-shot run with a PASS / FAIL / SKIP summary
+   - [x] Xray service state + local SOCKS/HTTP port check
+   - [x] Ping / latency to 1.1.1.1, 8.8.8.8, 9.9.9.9
+   - [x] DNS resolution + immutable resolv.conf detection
+   - [x] Disk usage on real block devices (warn at 85%)
+   - [x] RAM usage + load average + CPU usage (warn at 90%)
+   - [x] Proxy traffic test (exit IP through SOCKS)
  + Firewall and Security
    - [ ] TBD!
   

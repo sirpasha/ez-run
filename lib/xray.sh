@@ -11,11 +11,24 @@ XRAY_STATE_DIR="${XRAY_STATE_DIR:-/var/lib/ezrun}"
 XRAY_LINK_FILE="${XRAY_LINK_FILE:-$XRAY_STATE_DIR/xray.link}"
 XRAY_META_FILE="${XRAY_META_FILE:-$XRAY_STATE_DIR/xray.meta}"
 
+XRAY_BIN="${XRAY_BIN:-/usr/local/bin/xray}"
+XRAY_SERVICE_FILE="${XRAY_SERVICE_FILE:-/etc/systemd/system/xray.service}"
+XRAY_SHARE_DIR="${XRAY_SHARE_DIR:-/usr/local/share/xray}"
+XRAY_MIRROR_FILE="${XRAY_MIRROR_FILE:-$XRAY_STATE_DIR/xray.mirror}"
+
 XR_PROTO=""
 XR_REMARK=""
 XR_OUTBOUND=""
 
-XRAY_INSTALL_URL="https://github.com/XTLS/Xray-install/raw/main/install-release.sh"
+# Release assets are fetched directly (no install script). github.com is tried
+# first, then public mirrors, so a blocked server can still install Xray.
+XRAY_RELEASE_DEFAULT="https://github.com/XTLS/Xray-core/releases/latest/download"
+XRAY_RELEASE_MIRRORS=(
+  "https://ghproxy.net/https://github.com/XTLS/Xray-core/releases/latest/download"
+  "https://gh-proxy.com/https://github.com/XTLS/Xray-core/releases/latest/download"
+  "https://ghfast.top/https://github.com/XTLS/Xray-core/releases/latest/download"
+  "https://github.moeyy.xyz/https://github.com/XTLS/Xray-core/releases/latest/download"
+)
 
 # ---------------------------------------------------------------------------
 #  Small helpers
@@ -348,10 +361,159 @@ xray_config_test() {
 }
 
 # ---------------------------------------------------------------------------
+#  Release download (no install script — works on blocked servers)
+# ---------------------------------------------------------------------------
+# Map the machine architecture to the Xray-core release asset suffix.
+xray_arch() {
+  case "$(uname -m)" in
+    x86_64|amd64)  echo "64" ;;
+    aarch64|arm64) echo "arm64-v8a" ;;
+    armv7l|armv7)  echo "arm32-v7a" ;;
+    armv6l|armv6)  echo "arm32-v6" ;;
+    i386|i686|x86) echo "32" ;;
+    s390x)         echo "s390x" ;;
+    riscv64)       echo "riscv64" ;;
+    mips64)        echo "mips64" ;;
+    mips64el)      echo "mips64le" ;;
+    mips)          echo "mips32" ;;
+    mipsel)        echo "mips32le" ;;
+    *)             echo "" ;;
+  esac
+}
+
+# Print the release bases in the order they should be tried: the saved mirror
+# (if the user picked one), then GitHub, then the public mirrors.
+xray_release_bases() {
+  local saved="" m
+  [ -f "$XRAY_MIRROR_FILE" ] && saved=$(cat "$XRAY_MIRROR_FILE" 2>/dev/null | tr -d '[:space:]')
+  [ -n "$saved" ] && printf '%s\n' "$saved"
+  printf '%s\n' "$XRAY_RELEASE_DEFAULT"
+  for m in "${XRAY_RELEASE_MIRRORS[@]}"; do
+    [ "$m" = "$saved" ] && continue
+    printf '%s\n' "$m"
+  done
+}
+
+# Download the release zip for this architecture. Sets XRAY_ZIP on success.
+xray_download_release() {
+  local arch asset out base
+  arch=$(xray_arch)
+  if [ -z "$arch" ]; then
+    echo -e "${RED}Unsupported CPU architecture: $(uname -m)${NC}"
+    return 1
+  fi
+  asset="Xray-linux-${arch}.zip"
+  out="/tmp/ezrun-xray.zip"
+  _ezrun_proxy_flags
+
+  while IFS= read -r base; do
+    [ -z "$base" ] && continue
+    rm -f "$out" 2>/dev/null
+    # -f: a 403/404 body is never written. A real zip starts with "PK".
+    if curl -fL --connect-timeout 10 --max-time 300 \
+         "${EZRUN_CURL_PROXY[@]}" \
+         "$base/$asset" -o "$out" 2>/dev/null \
+       && [ -s "$out" ] && [ "$(head -c 2 "$out" 2>/dev/null)" = "PK" ]; then
+      XRAY_ZIP="$out"
+      return 0
+    fi
+  done < <(xray_release_bases)
+
+  rm -f "$out" 2>/dev/null
+  echo -e "${RED}Could not download $asset from any source.${NC}"
+  echo -e "${YELLOW}Try option [7] to pick a different download source.${NC}"
+  return 1
+}
+
+# Best-effort geoip/geosite download. Never fatal: our configs do not use geo
+# rules, so a blocked server can still run Xray without these files.
+xray_fetch_geo_files() {
+  local -a gh=(
+    "https://github.com"
+    "https://ghproxy.net/https://github.com"
+  )
+  local g
+  _ezrun_proxy_flags
+  for g in "${gh[@]}"; do
+    if curl -fsSL --connect-timeout 8 --max-time 90 "${EZRUN_CURL_PROXY[@]}" \
+         "$g/v2fly/geoip/releases/latest/download/geoip.dat" -o /tmp/ezrun-geoip.dat 2>/dev/null \
+       && [ -s /tmp/ezrun-geoip.dat ]; then
+      sudo install -m 644 /tmp/ezrun-geoip.dat "$XRAY_SHARE_DIR/geoip.dat" 2>/dev/null
+      break
+    fi
+  done
+  for g in "${gh[@]}"; do
+    if curl -fsSL --connect-timeout 8 --max-time 90 "${EZRUN_CURL_PROXY[@]}" \
+         "$g/v2fly/domain-list-community/releases/latest/download/dlc.dat" -o /tmp/ezrun-geosite.dat 2>/dev/null \
+       && [ -s /tmp/ezrun-geosite.dat ]; then
+      sudo install -m 644 /tmp/ezrun-geosite.dat "$XRAY_SHARE_DIR/geosite.dat" 2>/dev/null
+      break
+    fi
+  done
+  rm -f /tmp/ezrun-geoip.dat /tmp/ezrun-geosite.dat 2>/dev/null
+}
+
+# Write the systemd unit (same layout as the official installer).
+xray_write_service() {
+  sudo tee "$XRAY_SERVICE_FILE" > /dev/null <<EOF
+[Unit]
+Description=Xray Service
+Documentation=https://github.com/xtls
+After=network.target nss-lookup.target
+
+[Service]
+User=nobody
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ExecStart=$XRAY_BIN run -config $XRAY_CONFIG
+Restart=on-failure
+RestartPreventExitStatus=23
+LimitNPROC=10000
+LimitNOFILE=1000000
+RuntimeDirectory=xray
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+# Let the user pin a download source (useful when github.com is blocked).
+xray_set_mirror() {
+  local -a opts=("$XRAY_RELEASE_DEFAULT" "${XRAY_RELEASE_MIRRORS[@]}")
+  local i cur ans mark
+  cur=""
+  [ -f "$XRAY_MIRROR_FILE" ] && cur=$(cat "$XRAY_MIRROR_FILE" 2>/dev/null | tr -d '[:space:]')
+
+  echo -e "${YELLOW}Choose the Xray-core download source:${NC}"
+  echo -e " ${NC}[0]${NC} Auto (GitHub first, then mirrors)"
+  for i in "${!opts[@]}"; do
+    mark=""
+    [ "${opts[$i]}" = "$cur" ] && mark=" ${GREEN}(current)${NC}"
+    echo -e " ${YELLOW}[$((i + 1))]${NC} ${opts[$i]}$mark"
+  done
+  read -r -p "Select: " ans
+
+  if [ "$ans" = "0" ]; then
+    sudo rm -f "$XRAY_MIRROR_FILE" 2>/dev/null
+    echo -e "${GREEN}Download source: auto${NC}"
+    return 0
+  fi
+  if [[ "$ans" =~ ^[0-9]+$ ]] && [ "$ans" -ge 1 ] && [ "$ans" -le "${#opts[@]}" ]; then
+    xray_state_init
+    printf '%s' "${opts[$((ans - 1))]}" | sudo tee "$XRAY_MIRROR_FILE" > /dev/null
+    echo -e "${GREEN}Download source saved.${NC}"
+  else
+    echo -e "${RED}Invalid choice.${NC}"
+  fi
+}
+
+# ---------------------------------------------------------------------------
 #  Actions
 # ---------------------------------------------------------------------------
 xray_install() {
-  local was_installed=0 ans
+  local was_installed=0 was_running=0 ans tmpd
+  xray_is_running && was_running=1
   if xray_installed; then
     was_installed=1
     echo -e "${GREEN}Xray-core already installed: $(xray version 2>/dev/null | head -n1)${NC}"
@@ -359,12 +521,56 @@ xray_install() {
     [[ "$ans" != "y" && "$ans" != "Y" ]] && return 0
   fi
 
-  if ! run_loading "Installing Xray-core" bash -c \
-      "curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \"$(fresh_url "$XRAY_INSTALL_URL")\" -o /tmp/xray-install.sh && bash /tmp/xray-install.sh install"; then
-    echo -e "${RED}Xray-core installation failed.${NC}"
+  # unzip is needed to extract the release archive.
+  if ! command -v unzip > /dev/null 2>&1; then
+    if ! run_loading "Installing unzip" sudo apt-get install -y unzip; then
+      echo -e "${RED}unzip is required but could not be installed.${NC}"
+      return 1
+    fi
+  fi
+
+  echo -e "${YELLOW}Downloading Xray-core release for $(uname -m) ...${NC}"
+  if ! xray_download_release; then
     return 1
   fi
-  xray version 2>/dev/null | head -n1
+
+  tmpd=$(mktemp -d 2>/dev/null || echo "/tmp/ezrun-xray.$$")
+  mkdir -p "$tmpd" 2>/dev/null
+  if ! unzip -o -q "$XRAY_ZIP" -d "$tmpd" 2>/dev/null || [ ! -f "$tmpd/xray" ]; then
+    echo -e "${RED}Failed to extract the release archive.${NC}"
+    rm -rf "$tmpd" "$XRAY_ZIP" 2>/dev/null
+    return 1
+  fi
+
+  # A running binary cannot be overwritten ("Text file busy").
+  if xray_is_running; then
+    run_loading "Stopping Xray" sudo systemctl stop xray
+  fi
+
+  sudo mkdir -p "$(dirname "$XRAY_BIN")" 2>/dev/null
+  run_loading "Installing Xray binary" sudo install -m 755 "$tmpd/xray" "$XRAY_BIN"
+  sudo mkdir -p "$(dirname "$XRAY_CONFIG")" "$XRAY_SHARE_DIR" /var/log/xray 2>/dev/null
+  sudo chmod 755 /var/log/xray 2>/dev/null
+
+  xray_fetch_geo_files
+  xray_write_service
+  run_loading "Reloading systemd" sudo systemctl daemon-reload
+  sudo systemctl enable xray &> /dev/null
+
+  rm -rf "$tmpd" "$XRAY_ZIP" 2>/dev/null
+  hash -r 2>/dev/null
+
+  if ! xray_installed; then
+    echo -e "${RED}Xray binary was not installed correctly.${NC}"
+    return 1
+  fi
+  echo -e "${GREEN}Installed: $(xray version 2>/dev/null | head -n1)${NC}"
+
+  # Bring the service back up if it was connected before the update.
+  if [ "$was_running" -eq 1 ]; then
+    run_loading "Restarting Xray" sudo systemctl restart xray
+    xray_ip_cache_clear
+  fi
 
   # Fresh install: guide the user straight to pasting a config link.
   if [ "$was_installed" -eq 0 ] && [ ! -f "$XRAY_LINK_FILE" ]; then
@@ -475,9 +681,12 @@ xray_uninstall() {
   read -r -p "Remove Xray-core completely? [y/N]: " ans
   [[ "$ans" != "y" && "$ans" != "Y" ]] && return 0
   run_loading "Stopping Xray" sudo systemctl stop xray
-  run_loading "Removing Xray-core" bash -c \
-    "curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \"$(fresh_url "$XRAY_INSTALL_URL")\" -o /tmp/xray-install.sh && bash /tmp/xray-install.sh remove"
-  sudo rm -f "$XRAY_LINK_FILE" "$XRAY_META_FILE"
+  sudo systemctl disable xray &> /dev/null
+  sudo rm -f "$XRAY_SERVICE_FILE" "$XRAY_BIN" 2>/dev/null
+  sudo rm -rf "$XRAY_SHARE_DIR" /var/log/xray 2>/dev/null
+  run_loading "Reloading systemd" sudo systemctl daemon-reload
+  sudo rm -f "$XRAY_LINK_FILE" "$XRAY_META_FILE" "$XRAY_MIRROR_FILE" 2>/dev/null
   xray_ip_cache_clear
+  hash -r 2>/dev/null
   echo -e "${GREEN}Xray-core removed.${NC}"
 }
