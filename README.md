@@ -6,16 +6,41 @@
  curl -fsSL https://raw.githubusercontent.com/sirpasha/ez-run/main/ez-run.sh -o ez-run.sh
  ~~~
 
+#### 🌐 If GitHub is blocked (Iran servers)
+Use one of these mirrors to download the script:
+
+**ghproxy**
+~~~
+curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/sirpasha/ez-run/main/ez-run.sh -o ez-run.sh
+~~~
+
+**gitmirror**
+~~~
+curl -fsSL https://raw.gitmirror.com/sirpasha/ez-run/main/ez-run.sh -o ez-run.sh
+~~~
+
 #### ☑️ To-Do
 + System Settings
    - [x] Update/Upgrade
    - [x] DNS Settings
+      - [x] Google + Cloudflare
+      - [x] Google
+      - [x] Cloudflare
+      - [x] Shecan
+      - [x] Online 403
+      - [x] Radar Game
+      - [x] Begzar
+      - [x] Pishgaman
+      - [x] Unlock resolv.conf (manual edit)
+      - [x] Auto restart resolver + flush cache + DNS verification
    - [x] Hostname Settings
    - [x] Timezone IRST
    - [x] Change Password
    - [x] Certificate Management
    - [x] Network Information
-   - [x] Software Installation [docker, docker on IR servers, haproxy, nginx, apache, ufw, jq, netplan]
+   - [x] Software Installation [docker, haproxy, nginx, apache, ufw, jq, netplan]
+      - [x] Internal Docker Registries (auto-picks fastest mirror, currently ArvanCloud)
+   - [x] IPv6 Settings (enable/disable via sysctl.conf + connectivity ping test)
 + Tunnels
    - [ ] 6TO4 using rc.local
    - [ ] Chisel SIT + Netplan
