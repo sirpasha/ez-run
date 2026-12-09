@@ -27,6 +27,13 @@ Use one of these mirrors to download the script:
  sudo bash -c "$(curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' "https://raw.gitmirror.com/sirpasha/ez-run/refs/heads/master/ez-run.sh?nocache=$(date +%s)")"
 ~~~
 
+> **Xray-core downloads:** `raw.githubusercontent.com` cannot serve release
+> assets (a release `.zip` is always 404 there). EZ-RUN downloads the release
+> from `github.com` first, then `ghproxy.net` / `gh-proxy.com`. If all of them
+> are blocked, open **Xray Core → [7] Download source → `c`** and paste a full
+> `.zip` URL from any mirror you can reach. The geo data files *are* fetched
+> from `raw.githubusercontent.com` (they are committed to a repo).
+
 #### 🧩 Project Structure (modular, lazy-loaded)
 `ez-run.sh` is a tiny bootstrap. Every `lib/` and `menus/` file is downloaded
 from GitHub **only when you open that submenu**, then cached locally

@@ -207,19 +207,78 @@ asset directly and installs it as a systemd service, so a server that cannot
 reach `github.com` can still be set up:
 
 1. `xray_arch` maps `uname -m` to the asset suffix (`64`, `arm64-v8a`, …).
-2. `xray_download_release` tries, in order: the saved mirror
+2. `xray_download_release` tries, in order: the saved source
    (`$XRAY_STATE_DIR/xray.mirror`, set via menu option `[7]`), then
    `https://github.com/XTLS/Xray-core/releases/latest/download`, then
-   `ghproxy.net`, `gh-proxy.com`, `ghfast.top`, `github.moeyy.xyz`.
+   `ghproxy.net`, `gh-proxy.com`.
    The download is accepted only if it starts with `PK` (a real zip).
 3. `unzip` extracts `xray` → `/usr/local/bin/xray` (mode 755).
 4. `xray_fetch_geo_files` best-effort downloads `geoip.dat` / `geosite.dat`
    into `/usr/local/share/xray` (never fatal — our configs use no geo rules).
+   Primary source is `raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/`
+   (verified HTTP 200), with the GitHub release and `ghproxy.net` as fallbacks.
 5. `xray_write_service` writes `/etc/systemd/system/xray.service`
    (`ExecStart=/usr/local/bin/xray run -config /usr/local/etc/xray/config.json`).
 
 `xray_uninstall` removes the unit, the binary, the share dir and the state files
 — it never calls a remote script.
+
+#### Download sources — what actually works
+
+Verified on 2026-12-09 (HTTP status for `Xray-linux-64.zip`):
+
+| Source | Result |
+|---|---|
+| `github.com/.../releases/latest/download` | **206** (works) |
+| `ghproxy.net/<github url>` | **206** (works) |
+| `gh-proxy.com/<github url>` | **206** (works) |
+| `ghfast.top` | 403 — removed |
+| `github.moeyy.xyz` | 000 — removed |
+| `hub.gitmirror.com` | 000 — removed |
+| `gh.llkk.cc` | 000 — removed |
+| `ghproxy.cc` | 000 — removed |
+| `gh-proxy.net` | parked domain — removed |
+| `raw.githubusercontent.com/.../Xray-linux-64.zip` | **404** |
+
+**`raw.githubusercontent.com` cannot serve release assets.** It only serves files
+committed to a repository, so a release `.zip` is always 404 there. It *is* used
+for the geo data files (which are committed to the `release` branch) and as the
+base for a user-supplied raw link.
+
+Menu option `[7]` therefore accepts three kinds of input:
+
+- `0` — auto (GitHub, then the two live mirrors).
+- a numbered mirror — pins that base.
+- `c` — paste a full URL. If it ends in `.zip` it is used verbatim; otherwise it
+  is treated as a base directory and `Xray-linux-<arch>.zip` is appended.
+
+---
+
+### IPv6 disable/enable — why it used to roll back
+
+The old code appended `net.ipv6.conf.*.disable_ipv6` to `/etc/sysctl.conf` and
+then restarted `systemd-networkd`. Two things went wrong:
+
+1. Restarting `systemd-networkd` briefly drops the IPv4 address, so the box
+   looked dead until the user restarted it manually and ran `sysctl -p`.
+2. The IPv4 health check used ICMP only. Many providers block ICMP, so the check
+   failed, the code "rolled back", and the setting never stuck.
+
+Current behaviour (`lib/ipv6.sh`):
+
+- The setting is written to a **drop-in** `/etc/sysctl.d/99-ezrun-ipv6.conf`
+  (`all`, `default` = value, `lo` = 0 so `::1` keeps working). Legacy lines are
+  removed from `/etc/sysctl.conf`; other settings there are left untouched.
+- `sysctl --system` applies it. **No network restart on the happy path.**
+- `ipv6_ipv4_ok` requires a default route and then a TCP connection
+  (`curl` → `/dev/tcp` → `ping`), so blocked ICMP no longer triggers a rollback.
+- `ipv6_reload_network` is a **recovery-only** step, used when the IPv4 check
+  actually fails.
+- The 3-minute dead-man timer is **opt-in** (`Arm the 3-minute auto-rollback?
+  [y/N]`). It is no longer armed automatically, because that timer is what made
+  the setting appear to "roll back" on its own.
+- Disabling is refused when the SSH session is over IPv6, when `sshd` listens on
+  IPv6 only, or when the server has no global IPv4 address.
 
 ---
 

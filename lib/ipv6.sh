@@ -4,7 +4,13 @@
 #
 #  Safety first: disabling IPv6 while connected over IPv6, or when sshd only
 #  listens on IPv6, would lock you out. Both cases are refused.
+#
+#  The setting is written to a drop-in file (/etc/sysctl.d/99-ezrun-ipv6.conf)
+#  instead of appending to /etc/sysctl.conf, and the network stack is reloaded
+#  afterwards so the interface does not get stuck without a route.
 # =============================================================================
+
+IPV6_SYSCTL_FILE="${IPV6_SYSCTL_FILE:-/etc/sysctl.d/99-ezrun-ipv6.conf}"
 
 ipv6_status() {
   local val
@@ -85,15 +91,69 @@ ipv6_sshd_v6_only() {
   [ "$v6" -gt 0 ] && [ "$v4" -eq 0 ]
 }
 
+# True when the server has at least one global IPv4 address.
+ipv6_has_ipv4() {
+  ip -4 addr show scope global 2>/dev/null | grep -q 'inet '
+}
+
 ipv6_cancel_rollback() {
   sudo systemctl stop ezrun-ipv6-rollback.timer &> /dev/null
   sudo systemctl reset-failed ezrun-ipv6-rollback.timer &> /dev/null
   sudo systemctl reset-failed ezrun-ipv6-rollback.service &> /dev/null
 }
 
+# Reload the network stack. This is a RECOVERY step only: restarting networkd
+# briefly drops the IPv4 address, so it must never run on the happy path.
+ipv6_reload_network() {
+  if systemctl is-active --quiet systemd-networkd 2>/dev/null; then
+    sudo systemctl restart systemd-networkd
+  elif command -v netplan > /dev/null 2>&1; then
+    sudo netplan apply
+  elif systemctl is-active --quiet NetworkManager 2>/dev/null; then
+    sudo systemctl restart NetworkManager
+  fi
+}
+
+# Robust IPv4 check. ICMP is blocked by many providers, so a failed ping is
+# NOT proof that IPv4 is broken. We require a default route and then try TCP.
+ipv6_ipv4_ok() {
+  ip -4 route show default 2>/dev/null | grep -q . || return 1
+
+  if command -v curl > /dev/null 2>&1; then
+    curl -fsS --noproxy '*' --connect-timeout 4 --max-time 6 \
+      -o /dev/null http://1.1.1.1 2>/dev/null && return 0
+  fi
+  if timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; then
+    return 0
+  fi
+  timeout 5 ping -4 -c 1 -W 2 1.1.1.1 > /dev/null 2>&1
+}
+
+# Write the persistent drop-in and apply it. Loopback IPv6 is kept enabled so
+# local services that bind to ::1 keep working.
+ipv6_write_sysctl() {
+  local value="$1" label
+  [ "$value" = "1" ] && label="disabled" || label="enabled"
+
+  sudo mkdir -p "$(dirname "$IPV6_SYSCTL_FILE")" 2>/dev/null
+  sudo tee "$IPV6_SYSCTL_FILE" > /dev/null <<EOF
+# Managed by ez-run — IPv6 $label
+net.ipv6.conf.all.disable_ipv6 = $value
+net.ipv6.conf.default.disable_ipv6 = $value
+net.ipv6.conf.lo.disable_ipv6 = 0
+EOF
+
+  # Remove legacy lines that older versions appended to /etc/sysctl.conf.
+  sudo sed -i \
+    '/^net\.ipv6\.conf\.all\.disable_ipv6/d; /^net\.ipv6\.conf\.default\.disable_ipv6/d; /^net\.ipv6\.conf\.lo\.disable_ipv6/d' \
+    /etc/sysctl.conf 2>/dev/null
+
+  sudo sysctl --system > /dev/null 2>&1 || sudo sysctl -p "$IPV6_SYSCTL_FILE" > /dev/null 2>&1
+}
+
 ipv6_set() {
   local state="$1"   # disable | enable
-  local value
+  local value ans
   if [ "$state" = "disable" ]; then
     value=1
   else
@@ -116,50 +176,54 @@ ipv6_set() {
     return 1
   fi
 
-  local conf="/etc/sysctl.conf"
-  sudo cp "$conf" "${conf}.bak" &> /dev/null
+  # An IPv6-only server has no IPv4 to fall back to.
+  if [ "$state" = "disable" ] && ! ipv6_has_ipv4; then
+    echo -e "${RED}This server has no global IPv4 address.${NC}"
+    echo -e "${RED}Disabling IPv6 would make it unreachable.${NC}"
+    return 1
+  fi
 
-  # Remove any previous lines we manage, then append the new value.
-  # NOTE: loopback (lo) is intentionally left alone so local services
-  # that bind to ::1 keep working.
-  sudo sed -i '/^net\.ipv6\.conf\.all\.disable_ipv6/d; /^net\.ipv6\.conf\.default\.disable_ipv6/d; /^net\.ipv6\.conf\.lo\.disable_ipv6/d' "$conf"
-  {
-    echo "net.ipv6.conf.all.disable_ipv6 = $value"
-    echo "net.ipv6.conf.default.disable_ipv6 = $value"
-  } | sudo tee -a "$conf" > /dev/null
+  sudo cp /etc/sysctl.conf /etc/sysctl.conf.bak &> /dev/null
 
-  # Apply immediately without reboot.
-  run_loading "Applying IPv6 setting" sudo sysctl -w net.ipv6.conf.all.disable_ipv6=$value
-  sudo sysctl -w net.ipv6.conf.default.disable_ipv6=$value > /dev/null
+  # Apply the sysctl values only. No network restart here: restarting
+  # systemd-networkd is what used to drop the IPv4 address and kill the box.
+  run_loading "Applying IPv6 setting" ipv6_write_sysctl "$value"
+  sleep 1
 
   if [ "$state" = "disable" ]; then
-    echo -e "${GREEN}IPv6 disabled in $conf and applied.${NC}"
+    echo -e "${GREEN}IPv6 disabled in $IPV6_SYSCTL_FILE and applied.${NC}"
   else
-    echo -e "${GREEN}IPv6 enabled in $conf and applied.${NC}"
+    echo -e "${GREEN}IPv6 enabled in $IPV6_SYSCTL_FILE and applied.${NC}"
   fi
   echo -e "${YELLOW}Current status:${NC} $(ipv6_status)"
 
-  # Safety net: make sure IPv4 still works, otherwise roll back.
-  if ! timeout 5 ping -4 -c 1 -W 2 1.1.1.1 > /dev/null 2>&1; then
+  # Safety net: if IPv4 is gone, restore IPv6 and reload the network stack.
+  if ! ipv6_ipv4_ok; then
     echo -e "${RED}IPv4 connectivity check failed after the change. Rolling back...${NC}"
-    sudo sysctl -w net.ipv6.conf.all.disable_ipv6=0 > /dev/null
-    sudo sysctl -w net.ipv6.conf.default.disable_ipv6=0 > /dev/null
-    sudo sed -i '/^net\.ipv6\.conf\.all\.disable_ipv6/d; /^net\.ipv6\.conf\.default\.disable_ipv6/d' "$conf"
+    ipv6_write_sysctl 0
+    ipv6_reload_network
+    sleep 2
     echo -e "${YELLOW}Rolled back. IPv6 is enabled again.${NC}"
     return 1
   fi
   echo -e "${GREEN}IPv4 connectivity OK.${NC}"
 
   if [ "$state" = "disable" ]; then
-    # Dead-man switch: if this session dies (or you lose SSH), IPv6 is
-    # restored automatically after 3 minutes.
-    if command -v systemd-run > /dev/null 2>&1; then
+    # Optional dead-man switch. It is NOT armed automatically, because an
+    # automatic timer is what made the setting look like it "rolled back".
+    echo ""
+    echo -e "${YELLOW}Optional safety: re-enable IPv6 automatically after 3 minutes${NC}"
+    echo -e "${YELLOW}in case you lose SSH. Only useful if you are unsure.${NC}"
+    read -r -p "Arm the 3-minute auto-rollback? [y/N]: " ans
+    if [[ "$ans" = "y" || "$ans" = "Y" ]] && command -v systemd-run > /dev/null 2>&1; then
       sudo systemd-run --on-active=180 --unit=ezrun-ipv6-rollback \
-        /bin/sh -c 'sysctl -w net.ipv6.conf.all.disable_ipv6=0; sysctl -w net.ipv6.conf.default.disable_ipv6=0; sed -i "/disable_ipv6/d" /etc/sysctl.conf' &> /dev/null
-      echo -e "${YELLOW}Safety: IPv6 will be re-enabled automatically in 3 minutes unless you confirm.${NC}"
+        /bin/sh -c "sysctl -w net.ipv6.conf.all.disable_ipv6=0; sysctl -w net.ipv6.conf.default.disable_ipv6=0; rm -f '$IPV6_SYSCTL_FILE'; systemctl restart systemd-networkd 2>/dev/null || true" &> /dev/null
+      echo -e "${YELLOW}Armed. IPv6 will be re-enabled in 3 minutes unless you confirm.${NC}"
       read -r -p "Press Enter to KEEP IPv6 disabled (cancels the auto-rollback)... " _
       ipv6_cancel_rollback
       echo -e "${GREEN}Auto-rollback cancelled. IPv6 stays disabled.${NC}"
+    else
+      echo -e "${GREEN}IPv6 stays disabled. No auto-rollback armed.${NC}"
     fi
   else
     ipv6_cancel_rollback

@@ -21,14 +21,18 @@ XR_REMARK=""
 XR_OUTBOUND=""
 
 # Release assets are fetched directly (no install script). github.com is tried
-# first, then public mirrors, so a blocked server can still install Xray.
+# first, then the mirrors that are actually alive. Dead proxies (ghfast.top,
+# github.moeyy.xyz, hub.gitmirror.com, gh.llkk.cc, ghproxy.cc, gh-proxy.net)
+# were removed on purpose — they return 403/000 and only slow the fallback down.
 XRAY_RELEASE_DEFAULT="https://github.com/XTLS/Xray-core/releases/latest/download"
 XRAY_RELEASE_MIRRORS=(
   "https://ghproxy.net/https://github.com/XTLS/Xray-core/releases/latest/download"
   "https://gh-proxy.com/https://github.com/XTLS/Xray-core/releases/latest/download"
-  "https://ghfast.top/https://github.com/XTLS/Xray-core/releases/latest/download"
-  "https://github.moeyy.xyz/https://github.com/XTLS/Xray-core/releases/latest/download"
 )
+
+# raw.githubusercontent.com serves repository files (not release assets), so it
+# is used for the geo data files and as a base for user-supplied raw links.
+XRAY_RAW_BASE="${XRAY_RAW_BASE:-https://raw.githubusercontent.com}"
 
 # ---------------------------------------------------------------------------
 #  Small helpers
@@ -395,8 +399,11 @@ xray_release_bases() {
 }
 
 # Download the release zip for this architecture. Sets XRAY_ZIP on success.
+#
+# A saved source may be either a base directory (…/latest/download) or a full
+# URL to a .zip file (e.g. a raw.githubusercontent.com link the user pasted).
 xray_download_release() {
-  local arch asset out base
+  local arch asset out base url
   arch=$(xray_arch)
   if [ -z "$arch" ]; then
     echo -e "${RED}Unsupported CPU architecture: $(uname -m)${NC}"
@@ -408,11 +415,15 @@ xray_download_release() {
 
   while IFS= read -r base; do
     [ -z "$base" ] && continue
+    case "$base" in
+      *.zip) url="$base" ;;
+      *)     url="$base/$asset" ;;
+    esac
     rm -f "$out" 2>/dev/null
     # -f: a 403/404 body is never written. A real zip starts with "PK".
     if curl -fL --connect-timeout 10 --max-time 300 \
          "${EZRUN_CURL_PROXY[@]}" \
-         "$base/$asset" -o "$out" 2>/dev/null \
+         "$url" -o "$out" 2>/dev/null \
        && [ -s "$out" ] && [ "$(head -c 2 "$out" 2>/dev/null)" = "PK" ]; then
       XRAY_ZIP="$out"
       return 0
@@ -427,24 +438,35 @@ xray_download_release() {
 
 # Best-effort geoip/geosite download. Never fatal: our configs do not use geo
 # rules, so a blocked server can still run Xray without these files.
+#
+# raw.githubusercontent.com is the primary source because it is reachable from
+# networks where github.com/releases is blocked. Loyalsoldier publishes the
+# compiled .dat files on the "release" branch (verified: HTTP 200).
 xray_fetch_geo_files() {
-  local -a gh=(
-    "https://github.com"
-    "https://ghproxy.net/https://github.com"
+  local -a geoip_src=(
+    "$XRAY_RAW_BASE/Loyalsoldier/v2ray-rules-dat/release/geoip.dat"
+    "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"
+    "https://ghproxy.net/https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"
   )
-  local g
+  local -a geosite_src=(
+    "$XRAY_RAW_BASE/Loyalsoldier/v2ray-rules-dat/release/geosite.dat"
+    "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
+    "https://ghproxy.net/https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
+  )
+  local s
   _ezrun_proxy_flags
-  for g in "${gh[@]}"; do
-    if curl -fsSL --connect-timeout 8 --max-time 90 "${EZRUN_CURL_PROXY[@]}" \
-         "$g/v2fly/geoip/releases/latest/download/geoip.dat" -o /tmp/ezrun-geoip.dat 2>/dev/null \
+
+  for s in "${geoip_src[@]}"; do
+    if curl -fsSL --connect-timeout 8 --max-time 120 "${EZRUN_CURL_PROXY[@]}" \
+         "$s" -o /tmp/ezrun-geoip.dat 2>/dev/null \
        && [ -s /tmp/ezrun-geoip.dat ]; then
       sudo install -m 644 /tmp/ezrun-geoip.dat "$XRAY_SHARE_DIR/geoip.dat" 2>/dev/null
       break
     fi
   done
-  for g in "${gh[@]}"; do
-    if curl -fsSL --connect-timeout 8 --max-time 90 "${EZRUN_CURL_PROXY[@]}" \
-         "$g/v2fly/domain-list-community/releases/latest/download/dlc.dat" -o /tmp/ezrun-geosite.dat 2>/dev/null \
+  for s in "${geosite_src[@]}"; do
+    if curl -fsSL --connect-timeout 8 --max-time 120 "${EZRUN_CURL_PROXY[@]}" \
+         "$s" -o /tmp/ezrun-geosite.dat 2>/dev/null \
        && [ -s /tmp/ezrun-geosite.dat ]; then
       sudo install -m 644 /tmp/ezrun-geosite.dat "$XRAY_SHARE_DIR/geosite.dat" 2>/dev/null
       break
@@ -481,7 +503,7 @@ EOF
 # Let the user pin a download source (useful when github.com is blocked).
 xray_set_mirror() {
   local -a opts=("$XRAY_RELEASE_DEFAULT" "${XRAY_RELEASE_MIRRORS[@]}")
-  local i cur ans mark
+  local i cur ans mark custom
   cur=""
   [ -f "$XRAY_MIRROR_FILE" ] && cur=$(cat "$XRAY_MIRROR_FILE" 2>/dev/null | tr -d '[:space:]')
 
@@ -492,11 +514,28 @@ xray_set_mirror() {
     [ "${opts[$i]}" = "$cur" ] && mark=" ${GREEN}(current)${NC}"
     echo -e " ${YELLOW}[$((i + 1))]${NC} ${opts[$i]}$mark"
   done
+  echo -e " ${YELLOW}[c]${NC} Paste a custom link (raw.githubusercontent.com or any .zip URL)"
+  echo ""
+  echo -e " ${BLUE}ℹ  raw.githubusercontent.com cannot serve release zips (404).${NC}"
+  echo -e " ${BLUE}   Use it for geo data, or paste a full .zip URL from a mirror.${NC}"
   read -r -p "Select: " ans
 
   if [ "$ans" = "0" ]; then
     sudo rm -f "$XRAY_MIRROR_FILE" 2>/dev/null
     echo -e "${GREEN}Download source: auto${NC}"
+    return 0
+  fi
+  if [ "$ans" = "c" ] || [ "$ans" = "C" ]; then
+    echo -e "${YELLOW}Paste the full URL to Xray-linux-<arch>.zip:${NC}"
+    read -r custom
+    custom=$(printf '%s' "$custom" | tr -d '[:space:]')
+    case "$custom" in
+      http://*|https://*) ;;
+      *) echo -e "${RED}Not a valid http(s) URL.${NC}"; return 1 ;;
+    esac
+    xray_state_init
+    printf '%s' "$custom" | sudo tee "$XRAY_MIRROR_FILE" > /dev/null
+    echo -e "${GREEN}Custom download source saved.${NC}"
     return 0
   fi
   if [[ "$ans" =~ ^[0-9]+$ ]] && [ "$ans" -ge 1 ] && [ "$ans" -le "${#opts[@]}" ]; then
