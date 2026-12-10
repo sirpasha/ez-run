@@ -15,7 +15,7 @@
 # =============================================================================
 set -o pipefail
 
-EZRUN_VERSION="0.2.3"
+EZRUN_VERSION="0.2.4"
 
 EZRUN_REPO_OWNER="sirpasha"
 EZRUN_REPO_NAME="ez-run"

@@ -148,13 +148,20 @@ run_loading() {
   local logf
   logf=$(mktemp 2>/dev/null || echo "/tmp/ezrun-loading.$$")
 
-  local -a proxy_env=()
+  local p=""
   if declare -F xray_is_running > /dev/null 2>&1 && xray_is_running; then
-    local p="http://127.0.0.1:${XRAY_HTTP_PORT:-10809}"
-    proxy_env=(env "http_proxy=$p" "https_proxy=$p" "HTTP_PROXY=$p" "HTTPS_PROXY=$p")
+    p="http://127.0.0.1:${XRAY_HTTP_PORT:-10809}"
   fi
 
-  DEBIAN_FRONTEND=noninteractive "${proxy_env[@]}" "$@" > "$logf" 2>&1 &
+  # Run inside a subshell so shell functions (e.g. fetch_fresh) are available.
+  # Using `env ...` here would break functions, since env is an external binary.
+  (
+    if [ -n "$p" ]; then
+      export http_proxy="$p" https_proxy="$p" HTTP_PROXY="$p" HTTPS_PROXY="$p"
+    fi
+    export DEBIAN_FRONTEND=noninteractive
+    "$@"
+  ) > "$logf" 2>&1 &
   local pid=$!
   local spinstr='|/-\'
   local idx=0 start now
