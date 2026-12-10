@@ -93,7 +93,7 @@ menus/
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `EZRUN_VERSION` | `0.2.2` | shown in the footer; also invalidates the module cache |
+| `EZRUN_VERSION` | `0.2.3` | shown in the footer; also invalidates the module cache |
 | `EZRUN_ROOT` | dir of `ez-run.sh` (only if it is a real checkout) | where local modules are looked up; empty when piped via `bash -c` |
 | `EZRUN_REPO_RAW` | GitHub raw base | override the primary download base |
 | `EZRUN_CACHE_DIR` | `~/.cache/ez-run` | downloaded module cache |

@@ -91,7 +91,7 @@ xray_parse_vless() {
     return 1
   fi
 
-  local security="" sni="" net="tcp" path="" hosthdr="" flow="" fp="" pbk="" sid="" spx="" alpn="" serviceName="" mode=""
+  local security="" sni="" net="tcp" path="" hosthdr="" flow="" fp="" pbk="" sid="" spx="" alpn="" serviceName="" mode="" enc=""
   if [ -n "$query" ]; then
     local kv k v oldifs="$IFS"
     IFS='&'
@@ -113,6 +113,7 @@ xray_parse_vless() {
         alpn) alpn="$v" ;;
         serviceName) serviceName="$v" ;;
         mode) mode="$v" ;;
+        encryption) enc="$v" ;;
       esac
     done
     IFS="$oldifs"
@@ -163,9 +164,14 @@ xray_parse_vless() {
   local flowjson=""
   [ -n "$flow" ] && flowjson=",\"flow\":\"$(json_escape "$flow")\""
 
+  # Honor the link's own VLESS encryption. Newer Xray refuses a plain VLESS
+  # outbound (security=none) to a public IP unless VLESS encryption is set, so
+  # hardcoding "none" here is what broke links that carry encryption=… .
+  local encjson="\"encryption\":\"$(json_escape "${enc:-none}")\""
+
   XR_PROTO="vless"
   XR_REMARK="${remark:-$addr:$port}"
-  XR_OUTBOUND="{\"protocol\":\"vless\",\"settings\":{\"vnext\":[{\"address\":\"$(json_escape "$addr")\",\"port\":$port,\"users\":[{\"id\":\"$(json_escape "$uuid")\",\"encryption\":\"none\"$flowjson}]}]},\"streamSettings\":{$stream}}"
+  XR_OUTBOUND="{\"protocol\":\"vless\",\"settings\":{\"vnext\":[{\"address\":\"$(json_escape "$addr")\",\"port\":$port,\"users\":[{\"id\":\"$(json_escape "$uuid")\",$encjson$flowjson}]}]},\"streamSettings\":{$stream}}"
 }
 
 xray_parse_vmess() {
