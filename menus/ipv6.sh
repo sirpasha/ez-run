@@ -18,8 +18,8 @@ ipv6_menu() {
     echo -e "${RED} [0] →   Previous Menu${NC}"
     read -r -p "Select an Item: " item
     case "$item" in
-      1) clear; if ipv6_set disable; then ipv6_ping_test; fi; ezrun_pause ;;
-      2) clear; ipv6_set enable; ipv6_ping_test; ezrun_pause ;;
+      1) clear; ipv6_set disable; ezrun_pause ;;
+      2) clear; ipv6_set enable; ezrun_pause ;;
       3) clear; ipv6_ping_test; ezrun_pause ;;
       0) break ;;
       *) echo "Wrong Choice!"; ezrun_pause ;;

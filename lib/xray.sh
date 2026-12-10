@@ -663,6 +663,54 @@ xray_install() {
   fi
 }
 
+# Direct SOCKS5 client mode: the server routes its traffic OUT through an
+# upstream SOCKS5 proxy. One-step shortcut that reuses the Xray engine (local
+# SOCKS/HTTP inbounds -> upstream socks5 outbound), so no separate daemon.
+xray_direct_socks() {
+  echo -e "${YELLOW}Paste the upstream SOCKS5 proxy (socks5://[user:pass@]host:port).${NC}"
+  local link
+  read -r link || link=""
+  [ -z "$link" ] && { echo -e "${RED}Empty input.${NC}"; return 1; }
+  # Accept a bare host:port too.
+  [[ "$link" == *"://"* ]] || link="socks5://$link"
+  if [[ "$link" != socks5://* && "$link" != socks://* ]]; then
+    echo -e "${RED}This option only accepts a socks5:// link.${NC}"
+    return 1
+  fi
+  if ! xray_parse_link "$link"; then return 1; fi
+
+  if ! xray_installed; then
+    echo -e "${YELLOW}Xray-core is required as the proxy engine. Installing it now...${NC}"
+    xray_install || return 1
+  fi
+
+  xray_state_init
+  printf '%s' "$link" | sudo tee "$XRAY_LINK_FILE" > /dev/null
+  sudo chmod 600 "$XRAY_LINK_FILE" 2>/dev/null
+  printf '%s|%s\n' "$XR_PROTO" "$XR_REMARK" | sudo tee "$XRAY_META_FILE" > /dev/null
+
+  xray_build_config "$XR_OUTBOUND"
+  if ! xray_config_test; then
+    echo -e "${RED}Config test failed:${NC}"
+    tail -n 10 /tmp/xray-test.log
+    return 1
+  fi
+
+  run_loading "Starting Xray" sudo systemctl restart xray
+  sudo systemctl enable xray &> /dev/null
+  sleep 1
+  xray_ip_cache_clear
+
+  if xray_is_running; then
+    echo -e "${GREEN}Connected via SOCKS5 $XR_REMARK${NC}"
+    echo -e "${YELLOW}Local SOCKS 127.0.0.1:$XRAY_SOCKS_PORT | HTTP 127.0.0.1:$XRAY_HTTP_PORT${NC}"
+  else
+    echo -e "${RED}Xray failed to start.${NC}"
+    sudo journalctl -u xray -n 15 --no-pager
+    return 1
+  fi
+}
+
 xray_set_link() {
   echo -e "${YELLOW}Paste your config link (vless://, vmess://, ss://, socks:// or base64).${NC}"
   echo -e "${YELLOW}Then press Enter.${NC}"

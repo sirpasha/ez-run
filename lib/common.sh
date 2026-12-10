@@ -200,25 +200,82 @@ check_installed() {
   return 1
 }
 
+# Packages that must never be touched by the generic remover. Removing or
+# disabling these locks the user out of the server (this is what used to
+# disable ssh and force a manual `systemctl enable ssh` after every reboot).
+EZRUN_PROTECTED_PKGS="ssh sshd openssh-server openssh-client openssh-sftp-server
+systemd systemd-sysv init sudo bash coreutils libc6 libpam0g"
+
+_ezrun_pkg_protected() {
+  local p="$1" x
+  for x in $EZRUN_PROTECTED_PKGS; do
+    [ "$p" = "$x" ] && return 0
+  done
+  case "$p" in
+    ssh*|openssh*|systemd*|libpam*|libc6*) return 0 ;;
+  esac
+  return 1
+}
+
+# Dry-run guard: refuse a purge whose plan would also remove a protected
+# package (openssh-server, systemd, sudo, …). This is what used to take SSH
+# down: `apt-get purge --auto-remove` collected openssh-server as an "auto"
+# dependency, so after the next reboot the service was gone and had to be
+# enabled by hand.
+_ezrun_purge_is_safe() {
+  local pkg="$1" plan
+  # Fail SAFE: if the simulation cannot run, treat the purge as unsafe.
+  plan=$(apt-get -s -o APT::Get::AutomaticRemove=false purge "$pkg" 2>/dev/null) || return 1
+  if printf '%s\n' "$plan" \
+     | grep -qE '^(Remv|Purg) (openssh-server|openssh-client|ssh|sshd|systemd|systemd-sysv|sudo|libpam0g|libc6)([ :]|$)'; then
+    return 1
+  fi
+  return 0
+}
+
+# Safety net: no ez-run action may leave the server without SSH. Re-enable and
+# start the SSH unit if it exists. Called after any package operation.
+ensure_ssh_enabled() {
+  local unit
+  for unit in ssh sshd; do
+    if systemctl list-unit-files 2>/dev/null | grep -q "^${unit}\.service"; then
+      sudo systemctl enable "$unit" &> /dev/null
+      sudo systemctl start "$unit" &> /dev/null
+      return 0
+    fi
+  done
+  return 0
+}
+
 uninstall_software() {
   local pkg="$1"
-  echo -e "${YELLOW}Removing $pkg completely...${NC}"
+  if _ezrun_pkg_protected "$pkg"; then
+    echo -e "${RED}Refusing to remove '$pkg': it is a protected system/SSH package.${NC}"
+    echo -e "${YELLOW}Removing it would lock you out of this server.${NC}"
+    return 1
+  fi
 
-  sudo systemctl stop "$pkg" 2>/dev/null
-  sudo systemctl disable "$pkg" 2>/dev/null
+  if ! _ezrun_purge_is_safe "$pkg"; then
+    echo -e "${RED}Refusing to remove '$pkg': apt would also remove a protected package.${NC}"
+    echo -e "${YELLOW}That is what used to disable SSH. Nothing was changed.${NC}"
+    return 1
+  fi
 
-  run_loading "Purging $pkg" sudo apt-get purge --auto-remove "$pkg" -y
-  run_loading "Cleaning up" sudo apt-get autoremove -y
-  sudo apt-get clean
+  echo -e "${YELLOW}Removing $pkg ...${NC}"
 
-  hash -r
+  # Deliberately NOT done here (each of these caused a broken server):
+  #   * `systemctl stop "$pkg"`  — stopping a service by package name can stop
+  #     an unrelated unit (e.g. ssh) when the names happen to match.
+  #   * `--auto-remove`          — pulls openssh-server out as an auto dep.
+  #   * `rm -rf /etc/$pkg`       — deletes config of a package that may still be
+  #     installed (and /etc/ssh when the name is wrong).
+  # The package manager already removes the package's own files.
+  # AutomaticRemove is forced off so apt can never collect openssh-server (or
+  # any other auto-installed dependency) as an "orphan" and take SSH down.
+  run_loading "Purging $pkg" sudo apt-get -o APT::Get::AutomaticRemove=false purge "$pkg" -y
 
-  sudo rm -rf \
-    "/etc/$pkg" \
-    "/var/lib/$pkg" \
-    "/usr/share/$pkg" \
-    "/usr/sbin/$pkg" \
-    "/usr/bin/$pkg"
+  hash -r 2>/dev/null
+  ensure_ssh_enabled
 
   echo -e "${GREEN}$pkg successfully removed!${NC}"
 }

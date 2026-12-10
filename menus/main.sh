@@ -21,7 +21,7 @@ main_menu() {
     echo -e "${YELLOW} [6] → ${NC}  🩺 Health Check"
     echo -e "${YELLOW} [7] → ${NC}  🧱 Firewall & Security [Coming soon!]"
     echo ""
-    echo -e "${YELLOW} [8] → ${NC}  🛰️  Xray Core"
+    echo -e "${YELLOW} [8] → ${NC}  🔌 Connect to Proxy/VPN"
     footer_box
     echo -e "${RED} [0] →   Exit${NC}"
     read -r -p "Select an Item: " item
@@ -34,7 +34,7 @@ main_menu() {
       5) clear; ezrun_load menus/panels.sh && panels_menu ;;
       6) clear; ezrun_load menus/health.sh && health_menu ;;
       7) clear; echo -e "Coming soon...!"; ezrun_pause ;;
-      8) clear; ezrun_load menus/xray.sh && xray_menu ;;
+      8) clear; ezrun_load menus/proxy.sh && proxy_menu ;;
       0) clear; echo -e "${YELLOW}Goodbye!${NC}"; break ;;
       *) echo "Wrong Choice!"; ezrun_pause ;;
     esac

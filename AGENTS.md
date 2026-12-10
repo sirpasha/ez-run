@@ -3,6 +3,11 @@
 > **Read this file first.** It is the map of the repository. Do not re-scan every
 > file before reading it — this document tells you where everything lives, how the
 > loader works, and which rules you must never break (especially the network rules).
+>
+> **Do NOT read whole files.** To save context, search for headings, function
+> names and keywords (`search_files`) and read only the matching slice. The
+> function map in §2 tells you which file to look in; never dump a full file
+> "just to be sure".
 
 ---
 
@@ -48,6 +53,7 @@ lib/
   health.sh               # service / ping / DNS / disk / RAM-CPU / proxy checks
 menus/
   main.sh                 # main_menu
+  proxy.sh                # proxy_menu (Connect to Proxy/VPN)
   xray.sh                 # xray_menu
   system.sh               # system_settings
   mirrors.sh              # mirrors_menu
@@ -67,7 +73,7 @@ menus/
 |---|---|
 | Box drawing, colors, spinner, `run_loading`, `fetch_fresh` | `lib/common.sh` |
 | IP shown in the header, proxy detection, `xray_status_line` | `lib/net.sh` |
-| Xray install (release zip + systemd unit), connect, link parsing | `lib/xray.sh` |
+| Xray install (release zip + systemd unit), connect, link parsing, direct SOCKS5 | `lib/xray.sh` |
 | Mirror lists and apply functions | `lib/mirrors.sh` |
 | DNS profiles / auto-select | `lib/dns.sh` |
 | apt update, hostname, timezone, password, certbot, network info | `lib/system.sh` |
@@ -76,6 +82,7 @@ menus/
 | Backhaul binary + toml/systemd generation | `lib/backhaul.sh` |
 | Health checks (service, ping, DNS, disk, RAM/CPU, proxy) | `lib/health.sh` |
 | Backhaul menu, role picker, transport pickers | `menus/backhaul.sh` |
+| Connect to Proxy/VPN menu (Direct SOCKS5 / Xray) | `menus/proxy.sh` |
 | Menu text / numbering / navigation | `menus/*.sh` |
 
 ---
@@ -86,7 +93,7 @@ menus/
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `EZRUN_VERSION` | `0.2.1` | shown in the footer; also invalidates the module cache |
+| `EZRUN_VERSION` | `0.2.2` | shown in the footer; also invalidates the module cache |
 | `EZRUN_ROOT` | dir of `ez-run.sh` (only if it is a real checkout) | where local modules are looked up; empty when piped via `bash -c` |
 | `EZRUN_REPO_RAW` | GitHub raw base | override the primary download base |
 | `EZRUN_CACHE_DIR` | `~/.cache/ez-run` | downloaded module cache |
@@ -295,18 +302,14 @@ Current behaviour (`lib/ipv6.sh`):
   removed, and legacy lines are stripped from `/etc/sysctl.conf`.
 - The value is applied with `sysctl -w` **and** `sysctl --system`, then
   re-asserted with `sysctl -w` afterwards (cloud-init can re-apply its own value
-  during `--system`). **No network restart on the happy path.**
-- `ipv6_ipv4_ok` is **local-only**: a default route plus a global IPv4 address.
-  It never touches the internet, so blocked ICMP/TCP can no longer trigger a
-  false rollback.
-- `ipv6_reload_network` is a **recovery-only** step, used when the IPv4 check
-  actually fails.
-- `ipv6_cancel_rollback` runs at the **start** of every change and removes any
-  leftover `ezrun-ipv6-rollback.timer`/`.service`. A timer armed in an earlier
-  attempt firing three minutes later is the main reason the setting looked like
-  it "rolled back" by itself.
-- The 3-minute dead-man timer is **opt-in** (`Arm the 3-minute auto-rollback?
-  [y/N]`) and is never armed automatically.
+  during `--system`). **No network restart.**
+- **There is NO post-change check and NO automatic rollback.** The setting is
+  written and applied, and that is all. The old IPv4 health check (which used
+  the internet and could fail on blocked ICMP/TCP) and the `ipv6_reload_network`
+  recovery step were removed entirely — they were what made IPv6 "come back".
+- `ipv6_cancel_rollback` still runs at the **start** of every change and removes
+  any leftover `ezrun-ipv6-rollback.timer`/`.service` from an older version, so
+  a stale timer can never re-enable IPv6 behind the user's back.
 - Disabling is refused when the SSH session is over IPv6, when `sshd` listens on
   IPv6 only, or when the server has no global IPv4 address.
 

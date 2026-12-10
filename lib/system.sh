@@ -13,6 +13,8 @@ update_system() {
 upgrade_system() {
   run_loading "Running apt update" apt update || return 1
   run_loading "Running apt upgrade" apt upgrade -y
+  # An openssh-server upgrade restarts ssh; make sure it is enabled and up.
+  ensure_ssh_enabled
   echo -e "${GREEN}Completed successfully.${NC}"
 }
 
